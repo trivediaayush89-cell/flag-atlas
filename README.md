@@ -1,0 +1,38 @@
+# FlagAtlas
+
+Clean, ad-free web app for learning and quizzing all **197 sovereign country flags** of the world.
+
+## Features
+
+- **Instant Auto-Detection**: Type any country name (including standard aliases and accent-insensitive spelling) without pressing `Enter`—matches automatically and advances to the next flag.
+- **Navigation & Upcoming Queue**:
+  - Switch flags anytime with `ArrowLeft` / `ArrowRight` or the on-screen `Previous` / `Next` buttons beside the main flag.
+  - Shows up to 7 upcoming flags directly beneath the active flag during the first pass, then automatically expands to show all remaining unanswered flags once every flag has been cycled through.
+- **Alt-Key Hints**: Press `Alt` (or click the `Hint` button) to insert hints directly into the answer box based on mode:
+  - **Quiz Easy (`25m`)**: up to 3 letter hints per flag.
+  - **Quiz Medium (`18m`, default)**: 1 first-letter hint per flag.
+  - **Quiz Hard (`12m`) & Speedrun (`8m`)**: no hints allowed.
+  - **Practice Mode**: progressive letter reveals without auto-solving, plus a `Reveal` button.
+- **Quiz Mode**: All 197 flags against a countdown timer across four difficulties:
+  - `Easy` (`25m`), `Medium` (`18m`, default), `Hard` (`12m`), `Speedrun` (`8m`).
+- **Practice Mode**: Untimed sessions for the whole **Globe (197)** or by continent (**Africa 54**, **Asia 49**, **Europe 45**, **North America 23**, **South America 12**, **Oceania 14**), plus **Practice Missed** after any run.
+- **Guessed Flags Log**: Left-edge 6-dot notch aligned with the main flag smoothly slides open a rounded floating panel showing tiny flag thumbnails and country names as you guess them, sortable by Most Recent or A–Z.
+
+## Setup & Commands
+
+`npm install` automatically syncs the 199 flag SVGs from `flag-icons` into `public/flags/` via `postinstall`.
+
+```bash
+npm install
+npm run dev
+```
+
+You can also run `npm run sync-flags` directly anytime.
+
+### Verification Commands
+
+```bash
+npm run typecheck
+npm test
+npm run build
+```

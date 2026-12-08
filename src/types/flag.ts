@@ -1,0 +1,60 @@
+export type Continent =
+  | 'Africa'
+  | 'Asia'
+  | 'Europe'
+  | 'North America'
+  | 'South America'
+  | 'Oceania';
+
+export type PracticeRegion = 'Globe' | Continent;
+
+export type GameMode = 'quiz' | 'practice';
+
+export type QuizDifficulty = 'relaxed' | 'standard' | 'challenge' | 'speedrun';
+
+export interface QuizDifficultyConfig {
+  id: QuizDifficulty;
+  label: string;
+  shortLabel: string;
+  durationSec: number;
+  maxHintsPerFlag: number;
+  description: string;
+}
+
+export interface Country {
+  code: string;
+  name: string;
+  continent: Continent;
+  aliases: string[];
+  enterOnlyAliases?: string[];
+  squareFlag?: boolean;
+  nonRectangular?: boolean;
+}
+
+export interface GuessedEntry {
+  code: string;
+  order: number;
+  hintUsed: boolean;
+  elapsedSec: number;
+}
+
+export type GameStatus =
+  | 'idle'
+  | 'playing'
+  | 'paused'
+  | 'completed'
+  | 'timeout'
+  | 'gave_up';
+
+export interface BestRecord {
+  score: number;
+  total: number;
+  timeSec: number;
+  cleanCount: number;
+  achievedAt: string;
+}
+
+export interface UserPreferences {
+  theme: 'light' | 'dark';
+  soundEnabled: boolean;
+}
