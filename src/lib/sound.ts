@@ -58,3 +58,9 @@ export function playCompleteChord(enabled: boolean): void {
   playTone(659.25, 0.07, 0.24, 0.05);
   playTone(783.99, 0.14, 0.34, 0.055);
 }
+
+export function playTimeUpTone(enabled: boolean): void {
+  if (!enabled) return;
+  playTone(523.25, 0, 0.16, 0.055);
+  playTone(392.0, 0.12, 0.28, 0.055);
+}

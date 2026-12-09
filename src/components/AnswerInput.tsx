@@ -89,7 +89,7 @@ export const AnswerInput = forwardRef<HTMLInputElement, AnswerInputProps>(
         <div
           className={`flex h-12 w-full items-center gap-2 rounded-full border bg-[var(--bg-surface)] pl-4 pr-1.5 transition-colors sm:h-[52px] ${
             isInteractive
-              ? 'border-[var(--border-strong)] focus-within:border-[var(--accent)] focus-within:ring-2 focus-within:ring-[var(--accent)]/35'
+              ? 'border-[var(--border-strong)] focus-within:border-[var(--focus-ring)] focus-within:ring-2 focus-within:ring-[var(--focus-ring)]/35'
               : 'border-[var(--border-subtle)] opacity-60'
           }`}
         >

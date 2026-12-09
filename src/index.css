@@ -3,46 +3,244 @@
 
 :root {
   color-scheme: light;
-  --bg-canvas: #F5F3EE;
-  --bg-surface: #FFFFFF;
-  --bg-mat: #EAE6DC;
-  --border-subtle: #DFDBD0;
-  --border-strong: #C5BFB0;
-  --text-primary: #17191C;
-  --text-muted: #525862;
-  --accent: #1E3A5F;
-  --accent-hover: #162C49;
+  --bg-canvas: #F0E7D7;
+  --bg-surface: #FAF6EE;
+  --bg-mat: #E5D8C0;
+  --border-subtle: #D8C9AE;
+  --border-strong: #BCA98A;
+  --text-primary: #172B21;
+  --text-muted: #4D5E54;
+  --accent: #1F3B2E;
+  --accent-hover: #152920;
+  --accent-contrast: #FAF6EE;
+  --accent-soft: #E5DCF2;
+  --accent-trim: #B595DE;
+  --focus-ring: #7C5AA8;
+  --grid-dot: rgba(31, 59, 46, 0.13);
+  --success: #16663B;
+  --success-soft: #D8EEE0;
+  --hint: #8E4A08;
+  --hint-soft: #F9E9C6;
+  --danger: #B3261E;
+  --danger-soft: #F9DEDC;
+  --stage-shadow: 0 14px 30px -16px rgba(23, 43, 33, 0.22);
+}
+
+:root:not(.dark)[data-palette='botanical-olive'] {
+  --bg-canvas: #E8E9DF;
+  --bg-surface: #F5F6F0;
+  --bg-mat: #DCE0D0;
+  --border-subtle: #CDD4BE;
+  --border-strong: #A9B887;
+  --text-primary: #1F2A1B;
+  --text-muted: #4C5B45;
+  --accent: #2E3D28;
+  --accent-hover: #212D1D;
+  --accent-contrast: #F5F6F0;
+  --accent-soft: #DCE4CE;
+  --accent-trim: #A9B887;
+  --focus-ring: #6E854E;
+  --grid-dot: rgba(46, 61, 40, 0.14);
+  --success: #1E6B38;
+  --success-soft: #D7EEDB;
+  --hint: #8F470B;
+  --hint-soft: #F7EAC8;
+  --danger: #B42318;
+  --danger-soft: #F8DFDC;
+  --stage-shadow: 0 14px 30px -16px rgba(31, 42, 27, 0.22);
+}
+
+:root:not(.dark)[data-palette='editorial-ivory'] {
+  --bg-canvas: #EAE6DE;
+  --bg-surface: #F7F4EE;
+  --bg-mat: #DFD9CD;
+  --border-subtle: #D5CEC0;
+  --border-strong: #B9B0A0;
+  --text-primary: #162433;
+  --text-muted: #4B5B6B;
+  --accent: #226192;
+  --accent-hover: #194B73;
   --accent-contrast: #FFFFFF;
-  --accent-soft: #E8EEF5;
-  --success: #146C34;
-  --success-soft: #DCFCE7;
-  --hint: #9A4407;
-  --hint-soft: #FEF3C7;
+  --accent-soft: #DAE7F1;
+  --accent-trim: #EF8557;
+  --focus-ring: #D9693B;
+  --grid-dot: rgba(34, 97, 146, 0.13);
+  --success: #166B3A;
+  --success-soft: #D8EFE0;
+  --hint: #9D4316;
+  --hint-soft: #FCE6DA;
+  --danger: #B42318;
+  --danger-soft: #FADEDC;
+  --stage-shadow: 0 14px 30px -16px rgba(22, 36, 51, 0.22);
+}
+
+:root:not(.dark)[data-palette='ice-silver'] {
+  --bg-canvas: #E6EBF0;
+  --bg-surface: #F5F7F9;
+  --bg-mat: #D8DFE6;
+  --border-subtle: #C9D2DB;
+  --border-strong: #A6B3C0;
+  --text-primary: #250E22;
+  --text-muted: #564B58;
+  --accent: #3A0F34;
+  --accent-hover: #290924;
+  --accent-contrast: #FFFFFF;
+  --accent-soft: #E9DFE8;
+  --accent-trim: #EAAA00;
+  --focus-ring: #A87400;
+  --grid-dot: rgba(58, 15, 52, 0.12);
+  --success: #146C38;
+  --success-soft: #D8F0E0;
+  --hint: #8C5800;
+  --hint-soft: #FAF0CC;
+  --danger: #B42318;
+  --danger-soft: #F9DEDC;
+  --stage-shadow: 0 14px 30px -16px rgba(37, 14, 34, 0.2);
+}
+
+:root:not(.dark)[data-palette='cream-burgundy'] {
+  --bg-canvas: #F6F1E4;
+  --bg-surface: #FCFBF6;
+  --bg-mat: #EAE0D5;
+  --border-subtle: #DFD1C9;
+  --border-strong: #C9AEB3;
+  --text-primary: #2D1619;
+  --text-muted: #664C50;
+  --accent: #722F37;
+  --accent-hover: #582229;
+  --accent-contrast: #FFFDF9;
+  --accent-soft: #F2E2E5;
+  --accent-trim: #D7A7B1;
+  --focus-ring: #A35B68;
+  --grid-dot: rgba(114, 47, 55, 0.12);
+  --success: #1B6A3A;
+  --success-soft: #DBF0E2;
+  --hint: #8F4908;
+  --hint-soft: #FAEBCA;
   --danger: #B91C1C;
-  --danger-soft: #FEE2E2;
-  --stage-shadow: 0 14px 30px -16px rgba(23, 25, 28, 0.22);
+  --danger-soft: #FCE0E0;
+  --stage-shadow: 0 14px 30px -16px rgba(45, 22, 25, 0.2);
 }
 
 .dark {
   color-scheme: dark;
-  --bg-canvas: #131519;
-  --bg-surface: #1B1E24;
-  --bg-mat: #242830;
-  --border-subtle: #2D323C;
-  --border-strong: #434B59;
-  --text-primary: #F1F2F4;
-  --text-muted: #A1A8B3;
-  --accent: #7EB0E6;
-  --accent-hover: #96C0EC;
-  --accent-contrast: #10151C;
-  --accent-soft: #1E2C3E;
+  --bg-canvas: #17120E;
+  --bg-surface: #221B15;
+  --bg-mat: #2F241C;
+  --border-subtle: #403227;
+  --border-strong: #6F4E37;
+  --text-primary: #ECEAE8;
+  --text-muted: #B5AAA2;
+  --accent: #D7CCE8;
+  --accent-hover: #E6E0F0;
+  --accent-contrast: #1A130F;
+  --accent-soft: #312938;
+  --accent-trim: #C9B9E3;
+  --focus-ring: #D7CCE8;
+  --grid-dot: rgba(230, 224, 240, 0.12);
+  --success: #5AD98A;
+  --success-soft: #183322;
+  --hint: #F2BC4D;
+  --hint-soft: #382912;
+  --danger: #F67C7C;
+  --danger-soft: #3D1B1C;
+  --stage-shadow: 0 18px 36px -18px rgba(0, 0, 0, 0.72);
+}
+
+.dark[data-palette='charcoal-amber'] {
+  --bg-canvas: #11100C;
+  --bg-surface: #1A1813;
+  --bg-mat: #25211A;
+  --border-subtle: #352E23;
+  --border-strong: #6C5636;
+  --text-primary: #F2ECE1;
+  --text-muted: #AEA28E;
+  --accent: #C7AD84;
+  --accent-hover: #D5BE9A;
+  --accent-contrast: #14110B;
+  --accent-soft: #2C251A;
+  --accent-trim: #B99D73;
+  --focus-ring: #C7AD84;
+  --grid-dot: rgba(185, 157, 115, 0.14);
+  --success: #5ED68A;
+  --success-soft: #163221;
+  --hint: #E6B555;
+  --hint-soft: #352811;
+  --danger: #F47A7A;
+  --danger-soft: #3A1A1B;
+  --stage-shadow: 0 18px 36px -18px rgba(0, 0, 0, 0.72);
+}
+
+.dark[data-palette='deep-olive'] {
+  --bg-canvas: #131A11;
+  --bg-surface: #1B2418;
+  --bg-mat: #263321;
+  --border-subtle: #31412B;
+  --border-strong: #4A5F41;
+  --text-primary: #E8E9DF;
+  --text-muted: #A4B09A;
+  --accent: #A9B887;
+  --accent-hover: #BCC99E;
+  --accent-contrast: #141C11;
+  --accent-soft: #253320;
+  --accent-trim: #A9B887;
+  --focus-ring: #A9B887;
+  --grid-dot: rgba(169, 184, 135, 0.14);
+  --success: #5EE08D;
+  --success-soft: #173623;
+  --hint: #F0BE55;
+  --hint-soft: #372A12;
+  --danger: #F57C7C;
+  --danger-soft: #3B1A1C;
+  --stage-shadow: 0 18px 36px -18px rgba(0, 0, 0, 0.72);
+}
+
+.dark[data-palette='charcoal-silver'] {
+  --bg-canvas: #151515;
+  --bg-surface: #202020;
+  --bg-mat: #2A2A2A;
+  --border-subtle: #353535;
+  --border-strong: #525252;
+  --text-primary: #EFEFEF;
+  --text-muted: #A8A8A8;
+  --accent: #D2D2D2;
+  --accent-hover: #E4E4E4;
+  --accent-contrast: #141414;
+  --accent-soft: #2E2E2E;
+  --accent-trim: #E10600;
+  --focus-ring: #EF443C;
+  --grid-dot: rgba(192, 192, 192, 0.13);
   --success: #4ADE80;
   --success-soft: #143321;
   --hint: #FBBF24;
   --hint-soft: #362811;
   --danger: #F87171;
   --danger-soft: #3B181A;
-  --stage-shadow: 0 18px 36px -18px rgba(0, 0, 0, 0.65);
+  --stage-shadow: 0 18px 36px -18px rgba(0, 0, 0, 0.72);
+}
+
+.dark[data-palette='soft-black-ivory'] {
+  --bg-canvas: #101010;
+  --bg-surface: #1A1816;
+  --bg-mat: #25221E;
+  --border-subtle: #342F29;
+  --border-strong: #52493F;
+  --text-primary: #EFE5D6;
+  --text-muted: #B4A693;
+  --accent: #E6D5BD;
+  --accent-hover: #F2E4CF;
+  --accent-contrast: #141210;
+  --accent-soft: #2E241E;
+  --accent-trim: #D5360C;
+  --focus-ring: #EB5C34;
+  --grid-dot: rgba(230, 213, 189, 0.12);
+  --success: #52D681;
+  --success-soft: #153220;
+  --hint: #F4BA49;
+  --hint-soft: #382811;
+  --danger: #F87171;
+  --danger-soft: #3C1819;
+  --stage-shadow: 0 18px 36px -18px rgba(0, 0, 0, 0.78);
 }
 
 html,
@@ -58,7 +256,13 @@ body {
   font-family: 'Instrument Sans', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  caret-color: var(--accent);
+  caret-color: var(--focus-ring);
+}
+
+.atlas-canvas {
+  background-image: radial-gradient(var(--grid-dot) 1px, transparent 1px);
+  background-size: 24px 24px;
+  background-position: center center;
 }
 
 .font-mono-tabular {
@@ -73,7 +277,7 @@ body {
 
 @layer base {
   :focus-visible {
-    outline: 2px solid var(--accent);
+    outline: 2px solid var(--focus-ring);
     outline-offset: 2px;
   }
 }
@@ -134,6 +338,33 @@ body {
   }
 }
 
+@keyframes timeupFade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes timeupPop {
+  from {
+    transform: scale(0.86);
+  }
+  to {
+    transform: scale(1);
+  }
+}
+
+@keyframes timeupBar {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
 .animate-flag-enter {
   animation: flagEnter 170ms cubic-bezier(0.16, 1, 0.3, 1);
 }
@@ -146,30 +377,43 @@ body {
   animation: toastPop 180ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
+.animate-timeup-fade {
+  animation: timeupFade 220ms ease-out;
+}
+
+.animate-timeup-pop {
+  animation: timeupPop 420ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.animate-timeup-bar {
+  transform-origin: left center;
+  animation: timeupBar 2800ms linear forwards;
+}
+
 .guessed-backdrop {
-  transition: opacity 460ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: opacity;
+  transition: opacity 575ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.guessed-panel {
-  will-change: transform, opacity;
-  transition:
-    transform 520ms cubic-bezier(0.16, 1, 0.3, 1),
-    opacity 380ms cubic-bezier(0.22, 1, 0.36, 1);
+.guessed-panel,
+.standings-panel {
+  contain: layout style paint;
+  backface-visibility: hidden;
+  will-change: transform;
+  transition: transform 650ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.guessed-panel[data-state='closed'] {
-  transition:
-    transform 400ms cubic-bezier(0.32, 0.72, 0, 1),
-    opacity 280ms ease;
+.guessed-panel[data-state='closed'],
+.standings-panel[data-state='closed'] {
+  transition: transform 500ms cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 .guessed-notch {
+  will-change: transform, opacity;
   transition:
-    transform 380ms cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 280ms ease,
-    padding 260ms cubic-bezier(0.22, 1, 0.36, 1),
-    border-color 180ms ease,
-    background-color 180ms ease;
+    transform 475ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 350ms ease-out,
+    border-color 180ms ease;
 }
 
 .theme-switching,
@@ -182,12 +426,16 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .animate-flag-enter,
   .animate-row-in,
-  .animate-toast-pop {
+  .animate-toast-pop,
+  .animate-timeup-fade,
+  .animate-timeup-pop,
+  .animate-timeup-bar {
     animation: none !important;
   }
 
   .guessed-backdrop,
   .guessed-panel,
+  .standings-panel,
   .guessed-notch {
     transition: none !important;
   }

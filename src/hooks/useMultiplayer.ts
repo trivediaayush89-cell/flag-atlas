@@ -127,13 +127,18 @@ export interface UseMultiplayerOptions {
   inviteCode?: string | null;
 }
 
+export interface MultiplayerNotice {
+  id: number;
+  text: string;
+}
+
 export function useMultiplayer({ enabled, inviteCode }: UseMultiplayerOptions) {
   const [connectionState, setConnectionState] = useState<WsConnectionState>('idle');
   const [playerId, setPlayerId] = useState<string | null>(null);
   const [room, setRoom] = useState<PublicRoomState | null>(null);
   const [serverGuessedCodes, setServerGuessedCodes] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [noticeState, setNoticeState] = useState<{ text: string; seq: number } | null>(null);
+  const [notices, setNotices] = useState<MultiplayerNotice[]>([]);
   const [closedBanner, setClosedBanner] = useState<string | null>(null);
   const [remainingSec, setRemainingSec] = useState(0);
   const [healthNonce, setHealthNonce] = useState(0);
@@ -147,6 +152,16 @@ export function useMultiplayer({ enabled, inviteCode }: UseMultiplayerOptions) {
   const reconnectAttemptsRef = useRef(0);
   const retryTimerRef = useRef<number | null>(null);
   const sessionPhaseRef = useRef<'none' | 'joining' | 'joined'>('none');
+  const noticeIdRef = useRef(0);
+  const noticeTimersRef = useRef<Map<number, number>>(new Map());
+
+  const clearAllNotices = useCallback(() => {
+    for (const timerId of noticeTimersRef.current.values()) {
+      window.clearTimeout(timerId);
+    }
+    noticeTimersRef.current.clear();
+    setNotices([]);
+  }, []);
 
   const clearRetryTimer = useCallback(() => {
     if (retryTimerRef.current !== null) {
@@ -218,8 +233,11 @@ export function useMultiplayer({ enabled, inviteCode }: UseMultiplayerOptions) {
               setServerGuessedCodes([]);
             }
             if (msg.notice) {
-              const text = msg.notice;
-              setNoticeState((prev) => ({ text, seq: (prev?.seq ?? 0) + 1 }));
+              const nextNotice: MultiplayerNotice = {
+                id: ++noticeIdRef.current,
+                text: msg.notice,
+              };
+              setNotices((prev) => [...prev, nextNotice].slice(-3));
             }
             break;
           }
@@ -243,7 +261,7 @@ export function useMultiplayer({ enabled, inviteCode }: UseMultiplayerOptions) {
             setRoom(null);
             setPlayerId(null);
             setServerGuessedCodes([]);
-            setNoticeState(null);
+            clearAllNotices();
             setClosedBanner(msg.message);
             setConnectionState(enabledRef.current ? 'open' : 'idle');
             break;
@@ -262,7 +280,7 @@ export function useMultiplayer({ enabled, inviteCode }: UseMultiplayerOptions) {
                 setRoom(null);
                 setPlayerId(null);
                 setServerGuessedCodes([]);
-                setNoticeState(null);
+                clearAllNotices();
                 setConnectionState(enabledRef.current ? 'open' : 'idle');
               }
             }
@@ -334,6 +352,7 @@ export function useMultiplayer({ enabled, inviteCode }: UseMultiplayerOptions) {
       reconnectAttemptsRef.current = 0;
       sessionPhaseRef.current = 'none';
       closeActiveSocket();
+      clearAllNotices();
       setConnectionState('idle');
       return;
     }
@@ -433,12 +452,50 @@ export function useMultiplayer({ enabled, inviteCode }: UseMultiplayerOptions) {
     return () => window.removeEventListener('pagehide', handlePageHide);
   }, [enabled]);
 
-  // Auto-clear transient notices
+  // Visibility-aware auto-dismiss for transient room notices (preserves while tab is hidden)
   useEffect(() => {
-    if (!noticeState) return;
-    const id = window.setTimeout(() => setNoticeState(null), 4000);
-    return () => window.clearTimeout(id);
-  }, [noticeState]);
+    const timers = noticeTimersRef.current;
+    const activeIds = new Set(notices.map((n) => n.id));
+    for (const [id, timerId] of timers.entries()) {
+      if (!activeIds.has(id)) {
+        window.clearTimeout(timerId);
+        timers.delete(id);
+      }
+    }
+
+    const syncTimers = () => {
+      if (document.visibilityState !== 'visible') {
+        for (const [id, timerId] of timers.entries()) {
+          window.clearTimeout(timerId);
+          timers.delete(id);
+        }
+        return;
+      }
+      for (const item of notices) {
+        if (timers.has(item.id)) continue;
+        const timerId = window.setTimeout(() => {
+          timers.delete(item.id);
+          setNotices((prev) => prev.filter((n) => n.id !== item.id));
+        }, 5500);
+        timers.set(item.id, timerId);
+      }
+    };
+
+    syncTimers();
+    document.addEventListener('visibilitychange', syncTimers);
+    return () => {
+      document.removeEventListener('visibilitychange', syncTimers);
+    };
+  }, [notices]);
+
+  useEffect(() => {
+    return () => {
+      for (const timerId of noticeTimersRef.current.values()) {
+        window.clearTimeout(timerId);
+      }
+      noticeTimersRef.current.clear();
+    };
+  }, []);
 
   const sendMessage = useCallback((msg: ClientMessage): boolean => {
     const ws = wsRef.current;
@@ -623,9 +680,9 @@ export function useMultiplayer({ enabled, inviteCode }: UseMultiplayerOptions) {
     setPlayerId(null);
     setServerGuessedCodes([]);
     setError(null);
-    setNoticeState(null);
+    clearAllNotices();
     setConnectionState(enabledRef.current ? 'open' : 'idle');
-  }, [clearRetryTimer]);
+  }, [clearRetryTimer, clearAllNotices]);
 
   const closeRoom = useCallback(() => {
     clearRetryTimer();
@@ -642,9 +699,9 @@ export function useMultiplayer({ enabled, inviteCode }: UseMultiplayerOptions) {
     setPlayerId(null);
     setServerGuessedCodes([]);
     setError(null);
-    setNoticeState(null);
+    clearAllNotices();
     setConnectionState(enabledRef.current ? 'open' : 'idle');
-  }, [clearRetryTimer]);
+  }, [clearRetryTimer, clearAllNotices]);
 
   const clearError = useCallback(() => setError(null), []);
   const clearClosedBanner = useCallback(() => setClosedBanner(null), []);
@@ -656,7 +713,8 @@ export function useMultiplayer({ enabled, inviteCode }: UseMultiplayerOptions) {
     serverGuessedCodes,
     remainingSec,
     error,
-    notice: noticeState?.text ?? null,
+    notices,
+    notice: notices[notices.length - 1]?.text ?? null,
     closedBanner,
     retryConnection,
     createRoom,

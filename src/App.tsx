@@ -8,15 +8,17 @@ import { LobbyRoom } from './components/multiplayer/LobbyRoom';
 import { MultiplayerHub } from './components/multiplayer/MultiplayerHub';
 import { MultiplayerMatch } from './components/multiplayer/MultiplayerMatch';
 import { MultiplayerResults } from './components/multiplayer/MultiplayerResults';
+import { MultiplayerToastStack } from './components/multiplayer/MultiplayerToastStack';
 import { ResultsModal } from './components/ResultsModal';
 import { StatsModal } from './components/StatsModal';
+import { TimeUpOverlay } from './components/TimeUpOverlay';
 import { TopBar } from './components/TopBar';
 import { UpcomingTray } from './components/UpcomingTray';
 import { COUNTRY_BY_CODE, QUIZ_DIFFICULTIES } from './data/countries';
 import { useFlagPreload } from './hooks/useFlagPreload';
 import { loadSavedPlayerName, useMultiplayer } from './hooks/useMultiplayer';
 import { createInitialGameState, gameReducer } from './lib/gameReducer';
-import { playCompleteChord, playCorrectChime, playHintTick } from './lib/sound';
+import { playCompleteChord, playCorrectChime, playHintTick, playTimeUpTone } from './lib/sound';
 import {
   clearBestRecords,
   loadBestRecords,
@@ -25,7 +27,15 @@ import {
   savePrefs,
   type BestRecordsMap,
 } from './lib/storage';
-import type { AppMode, GameMode, PracticeRegion, QuizDifficulty, UserPreferences } from './types/flag';
+import type {
+  AppMode,
+  DarkPaletteId,
+  GameMode,
+  LightPaletteId,
+  PracticeRegion,
+  QuizDifficulty,
+  UserPreferences,
+} from './types/flag';
 
 interface PendingSessionSwitch {
   mode: AppMode;
@@ -53,6 +63,8 @@ export default function App() {
   const [bests, setBests] = useState<BestRecordsMap>(() => loadBestRecords());
   const [isNewBest, setIsNewBest] = useState(false);
   const [showResults, setShowResults] = useState(false);
+  const [showSoloTimeUp, setShowSoloTimeUp] = useState(false);
+  const [showMpTimeUp, setShowMpTimeUp] = useState(false);
   const [showStats, setShowStats] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [pendingSwitch, setPendingSwitch] = useState<PendingSessionSwitch | null>(null);
@@ -64,6 +76,7 @@ export default function App() {
   const prevFeedbackIdRef = useRef(0);
   const prevHintIdRef = useRef(0);
   const prevStatusRef = useRef(state.status);
+  const prevMpPhaseRef = useRef(mp.room?.phase ?? null);
   const themeRafRef = useRef<number | null>(null);
 
   useFlagPreload(
@@ -83,10 +96,11 @@ export default function App() {
     }
   }, []);
 
-  // Theme class sync & preference persistence
+  // Theme & palette DOM sync + preference persistence
   useEffect(() => {
     const root = document.documentElement;
     root.classList.toggle('dark', prefs.theme === 'dark');
+    root.dataset.palette = prefs.theme === 'dark' ? prefs.darkPalette : prefs.lightPalette;
     savePrefs(prefs);
   }, [prefs]);
 
@@ -175,6 +189,8 @@ export default function App() {
     if (ended && wasActive) {
       if (state.status === 'completed') {
         playCompleteChord(prefs.soundEnabled);
+      } else if (state.status === 'timeout') {
+        playTimeUpTone(prefs.soundEnabled);
       }
       if (state.mode === 'quiz' && !state.customLabel) {
         const cleanCount = state.guessed.filter((g) => !g.hintUsed).length;
@@ -190,7 +206,11 @@ export default function App() {
       } else {
         setIsNewBest(false);
       }
-      setShowResults(true);
+      if (state.status === 'timeout') {
+        setShowSoloTimeUp(true);
+      } else {
+        setShowResults(true);
+      }
     }
   }, [
     state.status,
@@ -203,6 +223,24 @@ export default function App() {
     prefs.soundEnabled,
   ]);
 
+  // Multiplayer timeout overlay trigger
+  useEffect(() => {
+    const prevPhase = prevMpPhaseRef.current;
+    const nextPhase = mp.room?.phase ?? null;
+    prevMpPhaseRef.current = nextPhase;
+
+    if (
+      prevPhase === 'playing' &&
+      nextPhase === 'finished' &&
+      mp.room?.endReason === 'timeout'
+    ) {
+      playTimeUpTone(prefs.soundEnabled);
+      setShowMpTimeUp(true);
+    } else if (nextPhase !== 'finished') {
+      setShowMpTimeUp(false);
+    }
+  }, [mp.room?.phase, mp.room?.endReason, prefs.soundEnabled]);
+
   const handleCloseSidebar = useCallback(() => {
     setSidebarOpen(false);
     requestAnimationFrame(() => focusInputToEnd());
@@ -212,6 +250,7 @@ export default function App() {
   useEffect(() => {
     if (appMode === 'multiplayer') {
       const handleMpEscape = (e: KeyboardEvent) => {
+        if (showMpTimeUp) return;
         if (e.key === 'Escape') {
           if (pendingSwitch) {
             setPendingSwitch(null);
@@ -226,6 +265,7 @@ export default function App() {
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (showSoloTimeUp) return;
         if (pendingSwitch) {
           setPendingSwitch(null);
           return;
@@ -245,7 +285,8 @@ export default function App() {
         return;
       }
 
-      const modalOpen = showStats || showResults || pendingSwitch !== null || sidebarOpen;
+      const modalOpen =
+        showStats || showResults || showSoloTimeUp || pendingSwitch !== null || sidebarOpen;
 
       if (e.key === 'Alt' && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
         if (!modalOpen && (state.status === 'idle' || state.status === 'playing')) {
@@ -294,7 +335,8 @@ export default function App() {
       if (e.key === 'Alt') {
         const shouldTrigger = altAloneRef.current;
         altAloneRef.current = false;
-        const modalOpen = showStats || showResults || pendingSwitch !== null || sidebarOpen;
+        const modalOpen =
+          showStats || showResults || showSoloTimeUp || pendingSwitch !== null || sidebarOpen;
         if (!modalOpen && (state.status === 'idle' || state.status === 'playing')) {
           e.preventDefault();
           if (shouldTrigger) {
@@ -329,6 +371,8 @@ export default function App() {
     state.difficulty,
     showStats,
     showResults,
+    showSoloTimeUp,
+    showMpTimeUp,
     pendingSwitch,
     sidebarOpen,
     prefs.soundEnabled,
@@ -345,6 +389,8 @@ export default function App() {
       customLabel?: string | null;
     }) => {
       setShowResults(false);
+      setShowSoloTimeUp(false);
+      setShowMpTimeUp(false);
       setShowCorrectToast(false);
       setShowHintNotice(false);
       setIsNewBest(false);
@@ -470,16 +516,17 @@ export default function App() {
     requestAnimationFrame(() => focusInputToEnd());
   };
 
-  const handleToggleTheme = () => {
+  const applyThemeTransition = useCallback((nextPrefs: UserPreferences) => {
     const root = document.documentElement;
     if (themeRafRef.current !== null) {
       window.cancelAnimationFrame(themeRafRef.current);
       themeRafRef.current = null;
     }
 
-    const nextTheme = prefs.theme === 'dark' ? 'light' : 'dark';
     root.classList.add('theme-switching');
-    root.classList.toggle('dark', nextTheme === 'dark');
+    root.classList.toggle('dark', nextPrefs.theme === 'dark');
+    root.dataset.palette =
+      nextPrefs.theme === 'dark' ? nextPrefs.darkPalette : nextPrefs.lightPalette;
     void root.offsetHeight;
 
     themeRafRef.current = window.requestAnimationFrame(() => {
@@ -489,7 +536,25 @@ export default function App() {
       });
     });
 
-    setPrefs((prev) => ({ ...prev, theme: nextTheme }));
+    setPrefs(nextPrefs);
+  }, []);
+
+  const handleToggleTheme = () => {
+    const nextTheme = prefs.theme === 'dark' ? 'light' : 'dark';
+    applyThemeTransition({ ...prefs, theme: nextTheme });
+  };
+
+  const handleSelectTheme = (nextTheme: 'light' | 'dark') => {
+    if (nextTheme === prefs.theme) return;
+    applyThemeTransition({ ...prefs, theme: nextTheme });
+  };
+
+  const handleSelectLightPalette = (lightPalette: LightPaletteId) => {
+    applyThemeTransition({ ...prefs, lightPalette });
+  };
+
+  const handleSelectDarkPalette = (darkPalette: DarkPaletteId) => {
+    applyThemeTransition({ ...prefs, darkPalette });
   };
 
   const handleRevealPractice = () => {
@@ -513,12 +578,20 @@ export default function App() {
     });
   };
 
+  const handleContinueSoloTimeUp = useCallback(() => {
+    setShowSoloTimeUp(false);
+    setShowResults(true);
+  }, []);
+
+  const handleContinueMpTimeUp = useCallback(() => {
+    setShowMpTimeUp(false);
+  }, []);
+
   const activeCode = state.remainingCodes[state.currentIndex];
   const activeCountry = activeCode ? COUNTRY_BY_CODE[activeCode] : undefined;
   const activeHintLevel = activeCode ? (state.hintLevels[activeCode] ?? 0) : 0;
-  const mpSelfPlayerFinished = Boolean(
-    mp.room?.players.find((p) => p.id === mp.playerId)?.finishedAll,
-  );
+  const mpSelfPlayer = mp.room?.players.find((p) => p.id === mp.playerId);
+  const mpTotalFlags = mp.room ? mp.room.deck.length || mp.room.settings.totalFlags : 0;
 
   const mpReconnectBanner =
     mp.connectionState !== 'open' ? (
@@ -546,7 +619,7 @@ export default function App() {
     ) : null;
 
   return (
-    <div className="flex h-dvh flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+    <div className="atlas-canvas flex h-dvh flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
       <TopBar
         mode={appMode}
         difficulty={state.difficulty}
@@ -557,13 +630,15 @@ export default function App() {
         elapsedSec={state.elapsedSec}
         guessedCount={state.guessed.length}
         theme={prefs.theme}
+        lightPalette={prefs.lightPalette}
+        darkPalette={prefs.darkPalette}
         soundEnabled={prefs.soundEnabled}
         mpRoomCode={mp.room?.code ?? null}
         mpPhase={mp.room?.phase ?? null}
         mpPlayerCount={mp.room?.players.length ?? 0}
         mpMaxPlayers={mp.room?.settings.maxPlayers ?? 0}
         mpRemainingSec={mp.remainingSec}
-        mpPlayerFinished={mpSelfPlayerFinished}
+        mpPlayerFinished={Boolean(mpSelfPlayer?.finishedAll)}
         onSelectMode={handleSelectMode}
         onSelectDifficulty={handleSelectDifficulty}
         onSelectRegion={handleSelectRegion}
@@ -577,6 +652,9 @@ export default function App() {
           setPrefs((prev) => ({ ...prev, soundEnabled: !prev.soundEnabled }))
         }
         onToggleTheme={handleToggleTheme}
+        onSelectTheme={handleSelectTheme}
+        onSelectLightPalette={handleSelectLightPalette}
+        onSelectDarkPalette={handleSelectDarkPalette}
       />
 
       {appMode === 'multiplayer' ? (
@@ -593,45 +671,47 @@ export default function App() {
             onCreateRoom={mp.createRoom}
             onJoinRoom={mp.joinRoom}
           />
-        ) : mp.room.phase === 'lobby' ? (
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-            {mpReconnectBanner}
-            <LobbyRoom
-              room={mp.room}
-              playerId={mp.playerId}
-              error={mp.error}
-              notice={mp.notice}
-              onClearError={mp.clearError}
-              onUpdateSettings={mp.updateSettings}
-              onStartMatch={mp.startMatch}
-              onKickPlayer={mp.kickPlayer}
-              onLeaveRoom={() => handleLeaveOrCloseMp('leave')}
-              onCloseRoom={() => handleLeaveOrCloseMp('close')}
-            />
-          </div>
-        ) : mp.room.phase === 'playing' ? (
-          <MultiplayerMatch
-            room={mp.room}
-            playerId={mp.playerId}
-            serverGuessedCodes={mp.serverGuessedCodes}
-            soundEnabled={prefs.soundEnabled}
-            connectionState={mp.connectionState}
-            notice={mp.notice}
-            onRetryConnection={mp.retryConnection}
-            onSubmitGuess={mp.submitGuess}
-          />
         ) : (
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-            {mpReconnectBanner}
-            <MultiplayerResults
-              room={mp.room}
-              playerId={mp.playerId}
-              serverGuessedCodes={mp.serverGuessedCodes}
-              notice={mp.notice}
-              onReturnToLobby={mp.returnToLobby}
-              onLeaveRoom={() => handleLeaveOrCloseMp('leave')}
-              onCloseRoom={() => handleLeaveOrCloseMp('close')}
-            />
+          <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+            <MultiplayerToastStack notices={mp.notices} />
+            {mp.room.phase === 'lobby' ? (
+              <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                {mpReconnectBanner}
+                <LobbyRoom
+                  room={mp.room}
+                  playerId={mp.playerId}
+                  error={mp.error}
+                  onClearError={mp.clearError}
+                  onUpdateSettings={mp.updateSettings}
+                  onStartMatch={mp.startMatch}
+                  onKickPlayer={mp.kickPlayer}
+                  onLeaveRoom={() => handleLeaveOrCloseMp('leave')}
+                  onCloseRoom={() => handleLeaveOrCloseMp('close')}
+                />
+              </div>
+            ) : mp.room.phase === 'playing' ? (
+              <MultiplayerMatch
+                room={mp.room}
+                playerId={mp.playerId}
+                serverGuessedCodes={mp.serverGuessedCodes}
+                soundEnabled={prefs.soundEnabled}
+                connectionState={mp.connectionState}
+                onRetryConnection={mp.retryConnection}
+                onSubmitGuess={mp.submitGuess}
+              />
+            ) : (
+              <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                {mpReconnectBanner}
+                <MultiplayerResults
+                  room={mp.room}
+                  playerId={mp.playerId}
+                  serverGuessedCodes={mp.serverGuessedCodes}
+                  onReturnToLobby={mp.returnToLobby}
+                  onLeaveRoom={() => handleLeaveOrCloseMp('leave')}
+                  onCloseRoom={() => handleLeaveOrCloseMp('close')}
+                />
+              </div>
+            )}
           </div>
         )
       ) : (
@@ -651,7 +731,7 @@ export default function App() {
             aria-label={`Open guessed flags panel (${state.guessed.length} of ${state.totalCount})`}
             aria-expanded={sidebarOpen}
             title={`Guessed flags (${state.guessed.length}/${state.totalCount})`}
-            className={`guessed-notch group absolute left-0 top-3 z-20 inline-flex flex-col items-center gap-0.5 rounded-r-xl border border-l-0 border-[var(--border-subtle)] bg-[var(--bg-surface)] py-2.5 pl-1.5 pr-2 shadow-sm hover:border-[var(--border-strong)] hover:pl-2.5 sm:hidden ${
+            className={`guessed-notch group absolute left-0 top-3 z-20 inline-flex flex-col items-center gap-0.5 rounded-r-xl border border-l-0 border-[var(--border-subtle)] bg-[var(--bg-surface)] py-2.5 pl-1.5 pr-2 shadow-sm hover:translate-x-1 hover:border-[var(--border-strong)] sm:hidden ${
               sidebarOpen
                 ? 'pointer-events-none -translate-x-full opacity-0'
                 : 'translate-x-0 opacity-100'
@@ -711,7 +791,7 @@ export default function App() {
               aria-label={`Open guessed flags panel (${state.guessed.length} of ${state.totalCount})`}
               aria-expanded={sidebarOpen}
               title={`Guessed flags (${state.guessed.length}/${state.totalCount})`}
-              className={`guessed-notch group absolute left-0 top-1/2 z-20 hidden -translate-y-1/2 flex-col items-center gap-1 rounded-r-2xl border border-l-0 border-[var(--border-subtle)] bg-[var(--bg-surface)] py-4 pl-2 pr-2.5 shadow-sm hover:border-[var(--border-strong)] hover:pl-3.5 sm:inline-flex ${
+              className={`guessed-notch group absolute left-0 top-1/2 z-20 hidden -translate-y-1/2 flex-col items-center gap-1 rounded-r-2xl border border-l-0 border-[var(--border-subtle)] bg-[var(--bg-surface)] py-4 pl-2 pr-2.5 shadow-sm hover:translate-x-1 hover:border-[var(--border-strong)] sm:inline-flex ${
                 sidebarOpen
                   ? 'pointer-events-none -translate-x-full opacity-0'
                   : 'translate-x-0 opacity-100'
@@ -872,6 +952,22 @@ export default function App() {
           })
         }
         onClose={() => setShowResults(false)}
+      />
+
+      <TimeUpOverlay
+        open={showSoloTimeUp && appMode !== 'multiplayer'}
+        mode="quiz"
+        score={state.guessed.length}
+        total={state.totalCount}
+        onContinue={handleContinueSoloTimeUp}
+      />
+
+      <TimeUpOverlay
+        open={showMpTimeUp && appMode === 'multiplayer' && mp.room?.phase === 'finished'}
+        mode="multiplayer"
+        score={mpSelfPlayer?.score ?? mp.serverGuessedCodes.length}
+        total={mpTotalFlags}
+        onContinue={handleContinueMpTimeUp}
       />
 
       <StatsModal

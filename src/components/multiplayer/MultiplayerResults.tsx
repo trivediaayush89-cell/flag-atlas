@@ -8,7 +8,6 @@ interface MultiplayerResultsProps {
   room: PublicRoomState;
   playerId: string;
   serverGuessedCodes: readonly string[];
-  notice?: string | null;
   onReturnToLobby: () => void;
   onLeaveRoom: () => void;
   onCloseRoom: () => void;
@@ -18,7 +17,6 @@ export function MultiplayerResults({
   room,
   playerId,
   serverGuessedCodes,
-  notice,
   onReturnToLobby,
   onLeaveRoom,
   onCloseRoom,
@@ -62,16 +60,6 @@ export function MultiplayerResults({
             {totalFlags} flags
           </span>
         </div>
-
-        {notice && (
-          <div
-            role="status"
-            aria-live="polite"
-            className="mx-5 mt-4 truncate rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-2 text-xs font-medium text-[var(--text-primary)]"
-          >
-            {notice}
-          </div>
-        )}
 
         {/* Leaderboard + Missed Flags */}
         <div className="space-y-5 p-5">

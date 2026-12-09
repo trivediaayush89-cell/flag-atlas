@@ -19,7 +19,15 @@ import {
   getRegionCounts,
 } from '../data/countries';
 import { formatClock } from '../lib/format';
-import type { AppMode, GameStatus, PracticeRegion, QuizDifficulty } from '../types/flag';
+import type {
+  AppMode,
+  DarkPaletteId,
+  GameStatus,
+  LightPaletteId,
+  PracticeRegion,
+  QuizDifficulty,
+} from '../types/flag';
+import { PalettePicker } from './PalettePicker';
 
 interface TopBarProps {
   mode: AppMode;
@@ -31,6 +39,8 @@ interface TopBarProps {
   elapsedSec: number;
   guessedCount: number;
   theme: 'light' | 'dark';
+  lightPalette: LightPaletteId;
+  darkPalette: DarkPaletteId;
   soundEnabled: boolean;
   mpRoomCode?: string | null;
   mpPhase?: RoomPhase | null;
@@ -49,6 +59,9 @@ interface TopBarProps {
   onOpenStats: () => void;
   onToggleSound: () => void;
   onToggleTheme: () => void;
+  onSelectTheme: (nextTheme: 'light' | 'dark') => void;
+  onSelectLightPalette: (next: LightPaletteId) => void;
+  onSelectDarkPalette: (next: DarkPaletteId) => void;
 }
 
 const REGION_COUNTS = getRegionCounts();
@@ -63,6 +76,8 @@ export function TopBar({
   elapsedSec,
   guessedCount,
   theme,
+  lightPalette,
+  darkPalette,
   soundEnabled,
   mpRoomCode,
   mpPhase,
@@ -81,6 +96,9 @@ export function TopBar({
   onOpenStats,
   onToggleSound,
   onToggleTheme,
+  onSelectTheme,
+  onSelectLightPalette,
+  onSelectDarkPalette,
 }: TopBarProps) {
   const [confirmFinish, setConfirmFinish] = useState(false);
   const [confirmFinishMp, setConfirmFinishMp] = useState(false);
@@ -137,18 +155,18 @@ export function TopBar({
   };
 
   return (
-    <header className="shrink-0 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 sm:px-4">
-      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+    <header className="relative shrink-0 border-b border-t-2 border-b-[var(--border-subtle)] border-t-[var(--accent-trim)] bg-[var(--bg-surface)] px-2.5 py-2 sm:px-4">
+      <div className="flex flex-wrap items-center justify-between gap-x-1.5 gap-y-2 sm:gap-x-3">
         {/* Left: Brand, Mode Switch */}
-        <div className="flex items-center gap-2 sm:gap-3">
-          <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 sm:gap-3">
+          <div className="flex items-center gap-1.5 sm:gap-2" title="FlagAtlas">
             <span
               className="inline-flex h-7 w-7 items-center justify-center rounded-md bg-[var(--accent)] text-[var(--accent-contrast)]"
-              aria-hidden="true"
+              aria-label="FlagAtlas"
             >
-              <Flag className="h-3.5 w-3.5" />
+              <Flag className="h-3.5 w-3.5" aria-hidden="true" />
             </span>
-            <span className="text-[15px] font-semibold tracking-tight text-[var(--text-primary)]">
+            <span className="hidden text-[14px] font-semibold tracking-tight text-[var(--text-primary)] min-[430px]:inline sm:text-[15px]">
               FlagAtlas
             </span>
           </div>
@@ -162,7 +180,7 @@ export function TopBar({
               type="button"
               onClick={() => onSelectMode('quiz')}
               aria-pressed={mode === 'quiz'}
-              className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
+              className={`rounded-md px-2 py-1 text-[11px] font-semibold transition-colors sm:px-2.5 sm:text-xs ${
                 mode === 'quiz'
                   ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
                   : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
@@ -174,7 +192,7 @@ export function TopBar({
               type="button"
               onClick={() => onSelectMode('practice')}
               aria-pressed={mode === 'practice'}
-              className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
+              className={`rounded-md px-2 py-1 text-[11px] font-semibold transition-colors sm:px-2.5 sm:text-xs ${
                 mode === 'practice'
                   ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
                   : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
@@ -186,7 +204,7 @@ export function TopBar({
               type="button"
               onClick={() => onSelectMode('multiplayer')}
               aria-pressed={mode === 'multiplayer'}
-              className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
+              className={`rounded-md px-2 py-1 text-[11px] font-semibold transition-colors sm:px-2.5 sm:text-xs ${
                 mode === 'multiplayer'
                   ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
                   : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
@@ -199,11 +217,11 @@ export function TopBar({
         </div>
 
         {/* Utility Buttons (Right on mobile row 1, pushed right on lg) */}
-        <div className="flex items-center gap-1 md:order-3">
+        <div className="flex items-center gap-0.5 sm:gap-1 md:order-3">
           <button
             type="button"
             onClick={onOpenStats}
-            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-mat)] hover:text-[var(--text-primary)]"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-mat)] hover:text-[var(--text-primary)] sm:h-8 sm:w-8"
             aria-label="Personal best scores"
             title="Personal best scores"
           >
@@ -213,7 +231,7 @@ export function TopBar({
           <button
             type="button"
             onClick={onToggleSound}
-            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-mat)] hover:text-[var(--text-primary)]"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-mat)] hover:text-[var(--text-primary)] sm:h-8 sm:w-8"
             aria-label={soundEnabled ? 'Mute sound effects' : 'Enable sound effects'}
             title={soundEnabled ? 'Sound on' : 'Sound muted'}
           >
@@ -224,10 +242,19 @@ export function TopBar({
             )}
           </button>
 
+          <PalettePicker
+            theme={theme}
+            lightPalette={lightPalette}
+            darkPalette={darkPalette}
+            onSelectTheme={onSelectTheme}
+            onSelectLightPalette={onSelectLightPalette}
+            onSelectDarkPalette={onSelectDarkPalette}
+          />
+
           <button
             type="button"
             onClick={onToggleTheme}
-            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-mat)] hover:text-[var(--text-primary)]"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-mat)] hover:text-[var(--text-primary)] sm:h-8 sm:w-8"
             aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
             title={theme === 'dark' ? 'Light theme' : 'Dark theme'}
           >

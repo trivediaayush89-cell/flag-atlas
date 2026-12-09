@@ -25,7 +25,6 @@ interface LobbyRoomProps {
   room: PublicRoomState;
   playerId: string;
   error: string | null;
-  notice: string | null;
   onClearError: () => void;
   onUpdateSettings: (patch: {
     sizePreset?: LobbySizePreset;
@@ -68,7 +67,6 @@ export function LobbyRoom({
   room,
   playerId,
   error,
-  notice,
   onClearError,
   onUpdateSettings,
   onStartMatch,
@@ -216,28 +214,16 @@ export function LobbyRoom({
           </div>
         </div>
 
-        {/* Notice / Error Strip */}
-        {(notice || error) && (
-          <div className="space-y-2">
-            {notice && (
-              <div
-                role="status"
-                className="rounded-xl border border-[var(--border-subtle)] bg-[var(--accent-soft)] px-4 py-2 text-xs font-medium text-[var(--accent)]"
-              >
-                {notice}
-              </div>
-            )}
-            {error && (
-              <div
-                role="alert"
-                className="flex items-center justify-between gap-2 rounded-xl border border-[var(--danger)]/30 bg-[var(--danger-soft)] px-4 py-2 text-xs font-medium text-[var(--danger)]"
-              >
-                <span>{error}</span>
-                <button type="button" onClick={onClearError} className="font-semibold underline">
-                  Dismiss
-                </button>
-              </div>
-            )}
+        {/* Error Strip */}
+        {error && (
+          <div
+            role="alert"
+            className="flex items-center justify-between gap-2 rounded-xl border border-[var(--danger)]/30 bg-[var(--danger-soft)] px-4 py-2 text-xs font-medium text-[var(--danger)]"
+          >
+            <span>{error}</span>
+            <button type="button" onClick={onClearError} className="font-semibold underline">
+              Dismiss
+            </button>
           </div>
         )}
 

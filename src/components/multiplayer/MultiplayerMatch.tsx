@@ -19,7 +19,6 @@ interface MultiplayerMatchProps {
   serverGuessedCodes: readonly string[];
   soundEnabled: boolean;
   connectionState: WsConnectionState;
-  notice?: string | null;
   onRetryConnection: () => void;
   onSubmitGuess: (countryCode: string, guess: string, viaEnter: boolean) => boolean;
 }
@@ -68,7 +67,6 @@ export function MultiplayerMatch({
   serverGuessedCodes,
   soundEnabled,
   connectionState,
-  notice,
   onRetryConnection,
   onSubmitGuess,
 }: MultiplayerMatchProps) {
@@ -522,7 +520,7 @@ export function MultiplayerMatch({
         aria-label="Live standings drawer"
       >
         <div
-          className={`guessed-backdrop fixed inset-0 bg-black/30 backdrop-blur-[2px] dark:bg-black/50 ${
+          className={`guessed-backdrop fixed inset-0 bg-black/15 dark:bg-black/28 sm:bg-black/24 sm:dark:bg-black/42 ${
             standingsOpen ? 'opacity-100' : 'opacity-0'
           }`}
           onClick={() => {
@@ -533,10 +531,8 @@ export function MultiplayerMatch({
         />
         <aside
           data-state={standingsOpen ? 'open' : 'closed'}
-          className={`guessed-panel fixed bottom-3 right-3 top-[66px] z-10 flex w-[280px] max-w-[calc(100vw-24px)] flex-col overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 shadow-2xl sm:bottom-4 sm:right-4 sm:top-[70px] ${
-            standingsOpen
-              ? 'translate-x-0 scale-100 opacity-100'
-              : 'translate-x-[calc(100%+24px)] scale-[0.975] opacity-0'
+          className={`standings-panel fixed right-2.5 top-[116px] z-10 flex h-[min(420px,58dvh)] w-[244px] min-w-[220px] max-w-[65vw] flex-col overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5 shadow-lg sm:bottom-4 sm:right-4 sm:top-[70px] sm:h-auto sm:w-[280px] sm:max-w-[calc(100vw-32px)] sm:p-4 ${
+            standingsOpen ? 'translate-x-0' : 'translate-x-[calc(100%+48px)]'
           }`}
         >
           <div className="mb-3 flex items-center justify-between border-b border-[var(--border-subtle)] pb-2.5">
@@ -570,7 +566,7 @@ export function MultiplayerMatch({
           aria-label={`Open guessed flags panel (${matchState.guessed.length} of ${totalFlags})`}
           aria-expanded={sidebarOpen}
           title={`Guessed flags (${matchState.guessed.length}/${totalFlags})`}
-          className={`guessed-notch group absolute left-0 top-3 z-20 inline-flex flex-col items-center gap-0.5 rounded-r-xl border border-l-0 border-[var(--border-subtle)] bg-[var(--bg-surface)] py-2.5 pl-1.5 pr-2 shadow-sm hover:border-[var(--border-strong)] hover:pl-2.5 sm:hidden ${
+          className={`guessed-notch group absolute left-0 top-3 z-20 inline-flex flex-col items-center gap-0.5 rounded-r-xl border border-l-0 border-[var(--border-subtle)] bg-[var(--bg-surface)] py-2.5 pl-1.5 pr-2 shadow-sm hover:translate-x-1 hover:border-[var(--border-strong)] sm:hidden ${
             sidebarOpen
               ? 'pointer-events-none -translate-x-full opacity-0'
               : 'translate-x-0 opacity-100'
@@ -595,7 +591,7 @@ export function MultiplayerMatch({
           onClick={() => setStandingsOpen(true)}
           aria-label="Open live standings"
           aria-expanded={standingsOpen}
-          className={`guessed-notch group absolute right-0 top-3 z-20 inline-flex flex-col items-center gap-0.5 rounded-l-xl border border-r-0 border-[var(--border-subtle)] bg-[var(--bg-surface)] py-2.5 pl-2 pr-1.5 shadow-sm hover:border-[var(--border-strong)] hover:pr-2.5 sm:hidden ${
+          className={`guessed-notch group absolute right-0 top-3 z-20 inline-flex flex-col items-center gap-0.5 rounded-l-xl border border-r-0 border-[var(--border-subtle)] bg-[var(--bg-surface)] py-2.5 pl-2 pr-1.5 shadow-sm hover:-translate-x-1 hover:border-[var(--border-strong)] sm:hidden ${
             standingsOpen
               ? 'pointer-events-none translate-x-full opacity-0'
               : 'translate-x-0 opacity-100'
@@ -625,16 +621,6 @@ export function MultiplayerMatch({
           </div>
           <div className="atlas-scroll max-h-[300px] overflow-y-auto">{standingsListContent}</div>
         </aside>
-
-        {notice && (
-          <div
-            role="status"
-            aria-live="polite"
-            className="pointer-events-none absolute left-1/2 top-3 z-30 w-max max-w-[calc(100%-96px)] -translate-x-1/2 truncate rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 px-3.5 py-1 text-center text-xs font-medium text-[var(--text-primary)] shadow-sm backdrop-blur-sm"
-          >
-            {notice}
-          </div>
-        )}
 
         {connectionState !== 'open' && (
           <div
@@ -735,7 +721,7 @@ export function MultiplayerMatch({
                 aria-label={`Open guessed flags panel (${matchState.guessed.length} of ${totalFlags})`}
                 aria-expanded={sidebarOpen}
                 title={`Guessed flags (${matchState.guessed.length}/${totalFlags})`}
-                className={`guessed-notch group absolute left-0 top-1/2 z-20 hidden -translate-y-1/2 flex-col items-center gap-1 rounded-r-2xl border border-l-0 border-[var(--border-subtle)] bg-[var(--bg-surface)] py-4 pl-2 pr-2.5 shadow-sm hover:border-[var(--border-strong)] hover:pl-3.5 sm:inline-flex ${
+                className={`guessed-notch group absolute left-0 top-1/2 z-20 hidden -translate-y-1/2 flex-col items-center gap-1 rounded-r-2xl border border-l-0 border-[var(--border-subtle)] bg-[var(--bg-surface)] py-4 pl-2 pr-2.5 shadow-sm hover:translate-x-1 hover:border-[var(--border-strong)] sm:inline-flex ${
                   sidebarOpen
                     ? 'pointer-events-none -translate-x-full opacity-0'
                     : 'translate-x-0 opacity-100'
@@ -762,7 +748,7 @@ export function MultiplayerMatch({
                 aria-label="Open live standings"
                 aria-expanded={standingsOpen}
                 title="Live standings"
-                className={`guessed-notch group absolute right-0 top-1/2 z-20 hidden -translate-y-1/2 flex-col items-center gap-1 rounded-l-2xl border border-r-0 border-[var(--border-subtle)] bg-[var(--bg-surface)] py-4 pl-2.5 pr-2 shadow-sm hover:border-[var(--border-strong)] hover:pr-3.5 sm:inline-flex xl:hidden ${
+                className={`guessed-notch group absolute right-0 top-1/2 z-20 hidden -translate-y-1/2 flex-col items-center gap-1 rounded-l-2xl border border-r-0 border-[var(--border-subtle)] bg-[var(--bg-surface)] py-4 pl-2.5 pr-2 shadow-sm hover:-translate-x-1 hover:border-[var(--border-strong)] sm:inline-flex xl:hidden ${
                   standingsOpen
                     ? 'pointer-events-none translate-x-full opacity-0'
                     : 'translate-x-0 opacity-100'

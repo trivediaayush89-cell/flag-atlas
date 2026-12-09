@@ -36,22 +36,22 @@ export function GuessedSidebar({
 
   const content = (
     <div className="flex h-full flex-col bg-[var(--bg-surface)]">
-      <div className="border-b border-[var(--border-subtle)] px-3.5 py-3">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <h2 className="text-[13px] font-semibold uppercase tracking-[0.06em] text-[var(--text-primary)]">
+      <div className="border-b border-[var(--border-subtle)] px-3 py-2.5 sm:px-3.5 sm:py-3">
+        <div className="flex items-center justify-between gap-1.5">
+          <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
+            <h2 className="text-[12px] font-semibold uppercase tracking-[0.06em] text-[var(--text-primary)] sm:text-[13px]">
               Guessed
             </h2>
-            <span className="font-mono-tabular rounded-full bg-[var(--bg-mat)] px-2 py-0.5 text-xs font-medium text-[var(--text-primary)]">
+            <span className="font-mono-tabular shrink-0 whitespace-nowrap rounded-full bg-[var(--bg-mat)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-primary)] sm:text-xs">
               {guessed.length} / {totalCount}
             </span>
           </div>
 
-          <div className="flex items-center gap-1">
+          <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
             <button
               type="button"
               onClick={() => setSortMode((prev) => (prev === 'recent' ? 'alpha' : 'recent'))}
-              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-mat)] hover:text-[var(--text-primary)]"
+              className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[11px] font-medium text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-mat)] hover:text-[var(--text-primary)] sm:px-2 sm:text-xs"
               title={sortMode === 'recent' ? 'Sorted by most recent' : 'Sorted A–Z'}
               aria-label={`Sort guessed flags (currently ${sortMode === 'recent' ? 'most recent' : 'alphabetical'})`}
             >
@@ -164,7 +164,7 @@ export function GuessedSidebar({
       aria-label="Guessed countries drawer"
     >
       <div
-        className={`guessed-backdrop fixed inset-0 bg-black/30 backdrop-blur-[2px] dark:bg-black/50 ${
+        className={`guessed-backdrop fixed inset-0 bg-black/15 dark:bg-black/28 sm:bg-black/24 sm:dark:bg-black/42 ${
           open ? 'opacity-100' : 'opacity-0'
         }`}
         onClick={onClose}
@@ -172,10 +172,8 @@ export function GuessedSidebar({
       />
       <aside
         data-state={open ? 'open' : 'closed'}
-        className={`guessed-panel fixed bottom-3 left-3 top-[66px] z-10 w-[308px] max-w-[calc(100vw-24px)] overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-2xl sm:bottom-4 sm:left-4 sm:top-[70px] ${
-          open
-            ? 'translate-x-0 scale-100 opacity-100'
-            : '-translate-x-[calc(100%+24px)] scale-[0.975] opacity-0'
+        className={`guessed-panel fixed left-2.5 top-[116px] z-10 h-[min(440px,60dvh)] w-[252px] min-w-[230px] max-w-[66vw] overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-lg sm:bottom-4 sm:left-4 sm:top-[70px] sm:h-auto sm:w-[308px] sm:max-w-[calc(100vw-32px)] ${
+          open ? 'translate-x-0' : '-translate-x-[calc(100%+48px)]'
         }`}
       >
         {content}

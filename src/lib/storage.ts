@@ -1,3 +1,9 @@
+import {
+  DEFAULT_DARK_PALETTE,
+  DEFAULT_LIGHT_PALETTE,
+  isDarkPaletteId,
+  isLightPaletteId,
+} from '../data/palettes';
 import type { BestRecord, QuizDifficulty, UserPreferences } from '../types/flag';
 
 const PREFS_KEY = 'flagatlas:v1:prefs';
@@ -7,6 +13,8 @@ export type BestRecordsMap = Partial<Record<QuizDifficulty, BestRecord>>;
 
 const DEFAULT_PREFS: UserPreferences = {
   theme: 'light',
+  lightPalette: DEFAULT_LIGHT_PALETTE,
+  darkPalette: DEFAULT_DARK_PALETTE,
   soundEnabled: true,
 };
 
@@ -18,6 +26,12 @@ export function loadPrefs(): UserPreferences {
     const parsed = JSON.parse(raw) as Partial<UserPreferences>;
     return {
       theme: parsed.theme === 'dark' ? 'dark' : 'light',
+      lightPalette: isLightPaletteId(parsed.lightPalette)
+        ? parsed.lightPalette
+        : DEFAULT_LIGHT_PALETTE,
+      darkPalette: isDarkPaletteId(parsed.darkPalette)
+        ? parsed.darkPalette
+        : DEFAULT_DARK_PALETTE,
       soundEnabled: typeof parsed.soundEnabled === 'boolean' ? parsed.soundEnabled : true,
     };
   } catch {

@@ -56,7 +56,23 @@ export interface BestRecord {
   achievedAt: string;
 }
 
+export type LightPaletteId =
+  | 'oatmeal-pine'
+  | 'botanical-olive'
+  | 'editorial-ivory'
+  | 'ice-silver'
+  | 'cream-burgundy';
+
+export type DarkPaletteId =
+  | 'espresso-lavender'
+  | 'charcoal-amber'
+  | 'deep-olive'
+  | 'charcoal-silver'
+  | 'soft-black-ivory';
+
 export interface UserPreferences {
   theme: 'light' | 'dark';
+  lightPalette: LightPaletteId;
+  darkPalette: DarkPaletteId;
   soundEnabled: boolean;
 }

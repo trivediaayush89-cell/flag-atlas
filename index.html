@@ -12,15 +12,37 @@
     />
     <script>
       (function () {
+        var lightValid = {
+          'oatmeal-pine': 1,
+          'botanical-olive': 1,
+          'editorial-ivory': 1,
+          'ice-silver': 1,
+          'cream-burgundy': 1
+        };
+        var darkValid = {
+          'espresso-lavender': 1,
+          'charcoal-amber': 1,
+          'deep-olive': 1,
+          'charcoal-silver': 1,
+          'soft-black-ivory': 1
+        };
+        var isDark = false;
+        var lightPalette = 'oatmeal-pine';
+        var darkPalette = 'espresso-lavender';
         try {
           var raw = localStorage.getItem('flagatlas:v1:prefs');
           if (raw) {
             var parsed = JSON.parse(raw);
-            if (parsed && parsed.theme === 'dark') {
-              document.documentElement.classList.add('dark');
+            if (parsed && typeof parsed === 'object') {
+              isDark = parsed.theme === 'dark';
+              if (lightValid[parsed.lightPalette]) lightPalette = parsed.lightPalette;
+              if (darkValid[parsed.darkPalette]) darkPalette = parsed.darkPalette;
             }
           }
         } catch (e) {}
+        var root = document.documentElement;
+        root.classList.toggle('dark', isDark);
+        root.dataset.palette = isDark ? darkPalette : lightPalette;
       })();
     </script>
   </head>
