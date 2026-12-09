@@ -353,25 +353,148 @@ function handleMessage(ws: WebSocket, msg: ClientMessage): void {
   }
 }
 
+const CORS_HEADERS: Record<string, string> = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type',
+};
+
+function readJsonBody(req: http.IncomingMessage, maxBytes = 4096): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    let settled = false;
+
+    req.on('data', (chunk: Buffer) => {
+      if (settled) return;
+      total += chunk.length;
+      if (total > maxBytes) {
+        settled = true;
+        reject(new Error('PAYLOAD_TOO_LARGE'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+
+    req.on('end', () => {
+      if (settled) return;
+      settled = true;
+      try {
+        const text = Buffer.concat(chunks).toString('utf8');
+        resolve(JSON.parse(text));
+      } catch {
+        reject(new Error('INVALID_JSON'));
+      }
+    });
+
+    req.on('error', () => {
+      if (settled) return;
+      settled = true;
+      reject(new Error('READ_ERROR'));
+    });
+  });
+}
+
+function sendJson(res: http.ServerResponse, status: number, body: unknown): void {
+  res.writeHead(status, {
+    ...CORS_HEADERS,
+    'Content-Type': 'application/json',
+  });
+  res.end(JSON.stringify(body));
+}
+
 const server = http.createServer((req, res) => {
-  if (req.method === 'GET' && req.url === '/health') {
-    res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(
-      JSON.stringify({
-        ok: true,
-        activeRooms: roomManager.getActiveRoomCount(),
-      }),
-    );
+  if (req.method === 'OPTIONS') {
+    res.writeHead(204, CORS_HEADERS);
+    res.end();
     return;
   }
-  res.writeHead(404);
+
+  const pathname = new URL(req.url ?? '/', 'http://localhost').pathname;
+
+  if (req.method === 'GET' && pathname === '/health') {
+    sendJson(res, 200, {
+      ok: true,
+      runtime: 'node',
+      activeRooms: roomManager.getActiveRoomCount(),
+    });
+    return;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/rooms') {
+    void (async () => {
+      let body: unknown;
+      try {
+        body = await readJsonBody(req);
+      } catch (err) {
+        const code = err instanceof Error && err.message === 'PAYLOAD_TOO_LARGE'
+          ? 'PAYLOAD_TOO_LARGE'
+          : 'INVALID_JSON';
+        sendJson(res, code === 'PAYLOAD_TOO_LARGE' ? 413 : 400, {
+          code,
+          message: code === 'PAYLOAD_TOO_LARGE' ? 'Request body too large.' : 'Malformed JSON body.',
+        });
+        return;
+      }
+
+      if (!body || typeof body !== 'object') {
+        sendJson(res, 400, { code: 'INVALID_MESSAGE', message: 'Invalid request body.' });
+        return;
+      }
+
+      const payload = body as Record<string, unknown>;
+      if (
+        typeof payload.playerName !== 'string' ||
+        (payload.regions !== undefined && !Array.isArray(payload.regions))
+      ) {
+        sendJson(res, 400, { code: 'INVALID_MESSAGE', message: 'Invalid request payload.' });
+        return;
+      }
+
+      const created = roomManager.createRoom({
+        playerName: payload.playerName,
+        sizePreset: payload.sizePreset as Parameters<RoomManager['createRoom']>[0]['sizePreset'],
+        regions: payload.regions as Parameters<RoomManager['createRoom']>[0]['regions'],
+        durationSec: typeof payload.durationSec === 'number' ? payload.durationSec : undefined,
+      });
+
+      if (!created.ok) {
+        sendJson(res, 400, { code: created.code, message: created.message });
+        return;
+      }
+
+      const marked = roomManager.markDisconnected(created.room.code, created.playerId);
+      sendJson(res, 201, {
+        code: created.room.code,
+        playerId: created.playerId,
+        reconnectToken: created.reconnectToken,
+        room: marked ?? created.room,
+        serverNowMs: Date.now(),
+      });
+    })();
+    return;
+  }
+
+  res.writeHead(404, CORS_HEADERS);
   res.end('Not found');
 });
 
 const wss = new WebSocketServer({
-  server,
-  path: '/ws',
+  noServer: true,
   maxPayload: 4096,
+});
+
+server.on('upgrade', (req, socket, head) => {
+  const pathname = new URL(req.url ?? '/', 'http://localhost').pathname;
+  if (pathname === '/ws' || /^\/ws\/room\/[A-Za-z]{4}$/.test(pathname)) {
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      wss.emit('connection', ws, req);
+    });
+    return;
+  }
+  socket.write('HTTP/1.1 404 Not Found\r\n\r\n');
+  socket.destroy();
 });
 
 wss.on('connection', (ws) => {

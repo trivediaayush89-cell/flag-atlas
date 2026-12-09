@@ -18,6 +18,14 @@ interface StoredMpSession {
   reconnectToken: string;
 }
 
+interface ClaimRoomResponse {
+  code: string;
+  playerId: string;
+  reconnectToken: string;
+  room: PublicRoomState;
+  serverNowMs: number;
+}
+
 export function loadSavedPlayerName(): string {
   if (typeof window === 'undefined') return '';
   try {
@@ -69,13 +77,49 @@ function clearStoredSession(): void {
   }
 }
 
-function resolveWebSocketUrl(): string {
-  const envUrl = (
+function resolveMultiplayerEndpoints(): { httpBase: string; wsBase: string } {
+  const rawEnv = (
     import.meta as unknown as { env?: Record<string, string | undefined> }
-  ).env?.VITE_WS_URL;
-  if (envUrl) return envUrl;
-  const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  return `${protocol}//${window.location.host}/ws`;
+  ).env?.VITE_WS_URL?.trim();
+
+  if (rawEnv) {
+    let base = rawEnv.replace(/\/+$/, '').replace(/\/ws$/i, '');
+    if (base.startsWith('wss://')) {
+      return {
+        wsBase: base,
+        httpBase: `https://${base.slice('wss://'.length)}`,
+      };
+    }
+    if (base.startsWith('ws://')) {
+      return {
+        wsBase: base,
+        httpBase: `http://${base.slice('ws://'.length)}`,
+      };
+    }
+    if (base.startsWith('https://')) {
+      return {
+        httpBase: base,
+        wsBase: `wss://${base.slice('https://'.length)}`,
+      };
+    }
+    if (base.startsWith('http://')) {
+      return {
+        httpBase: base,
+        wsBase: `ws://${base.slice('http://'.length)}`,
+      };
+    }
+    base = `https://${base}`;
+    return {
+      httpBase: base,
+      wsBase: `wss://${base.slice('https://'.length)}`,
+    };
+  }
+
+  const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  return {
+    httpBase: window.location.origin,
+    wsBase: `${wsProto}//${window.location.host}`,
+  };
 }
 
 export interface UseMultiplayerOptions {
@@ -92,14 +136,17 @@ export function useMultiplayer({ enabled, inviteCode }: UseMultiplayerOptions) {
   const [notice, setNotice] = useState<string | null>(null);
   const [closedBanner, setClosedBanner] = useState<string | null>(null);
   const [remainingSec, setRemainingSec] = useState(0);
-  const [reconnectNonce, setReconnectNonce] = useState(0);
+  const [healthNonce, setHealthNonce] = useState(0);
 
   const wsRef = useRef<WebSocket | null>(null);
   const clockOffsetMsRef = useRef(0);
   const inviteCodeRef = useRef(inviteCode);
   inviteCodeRef.current = inviteCode;
+  const enabledRef = useRef(enabled);
+  enabledRef.current = enabled;
   const reconnectAttemptsRef = useRef(0);
   const retryTimerRef = useRef<number | null>(null);
+  const sessionPhaseRef = useRef<'none' | 'joining' | 'joined'>('none');
 
   const clearRetryTimer = useCallback(() => {
     if (retryTimerRef.current !== null) {
@@ -108,145 +155,236 @@ export function useMultiplayer({ enabled, inviteCode }: UseMultiplayerOptions) {
     }
   }, []);
 
+  const closeActiveSocket = useCallback(() => {
+    const prev = wsRef.current;
+    wsRef.current = null;
+    if (prev) {
+      prev.close();
+    }
+  }, []);
+
+  const openRoomSocket = useCallback(
+    (code: string, initialMsg: ClientMessage, mode: 'joining' | 'joined') => {
+      if (!enabledRef.current) return;
+
+      clearRetryTimer();
+      closeActiveSocket();
+      sessionPhaseRef.current = mode;
+      setConnectionState('connecting');
+
+      const { wsBase } = resolveMultiplayerEndpoints();
+      const ws = new WebSocket(`${wsBase}/ws/room/${code.toUpperCase()}`);
+      wsRef.current = ws;
+
+      ws.onopen = () => {
+        if (wsRef.current !== ws) return;
+        clearRetryTimer();
+        reconnectAttemptsRef.current = 0;
+        setConnectionState('open');
+        setError(null);
+        ws.send(JSON.stringify(initialMsg));
+      };
+
+      ws.onmessage = (event) => {
+        if (wsRef.current !== ws) return;
+        let msg: ServerMessage;
+        try {
+          msg = JSON.parse(String(event.data)) as ServerMessage;
+        } catch {
+          return;
+        }
+
+        switch (msg.type) {
+          case 'session_joined': {
+            sessionPhaseRef.current = 'joined';
+            clockOffsetMsRef.current = msg.serverNowMs - Date.now();
+            setPlayerId(msg.playerId);
+            setRoom(msg.room);
+            setServerGuessedCodes(msg.guessedCodes);
+            setError(null);
+            setClosedBanner(null);
+            saveStoredSession({
+              code: msg.room.code,
+              playerId: msg.playerId,
+              reconnectToken: msg.reconnectToken,
+            });
+            break;
+          }
+
+          case 'room_state': {
+            clockOffsetMsRef.current = msg.serverNowMs - Date.now();
+            setRoom(msg.room);
+            if (msg.room.phase === 'lobby') {
+              setServerGuessedCodes([]);
+            }
+            if (msg.notice) {
+              setNotice(msg.notice);
+            }
+            break;
+          }
+
+          case 'guess_result': {
+            if (msg.accepted) {
+              setServerGuessedCodes((prev) =>
+                prev.includes(msg.code) ? prev : [...prev, msg.code],
+              );
+            }
+            break;
+          }
+
+          case 'room_closed': {
+            clearRetryTimer();
+            reconnectAttemptsRef.current = 0;
+            sessionPhaseRef.current = 'none';
+            wsRef.current = null;
+            ws.close();
+            clearStoredSession();
+            setRoom(null);
+            setPlayerId(null);
+            setServerGuessedCodes([]);
+            setClosedBanner(msg.message);
+            setConnectionState(enabledRef.current ? 'open' : 'idle');
+            break;
+          }
+
+          case 'error': {
+            const wasJoining = sessionPhaseRef.current === 'joining';
+            if (msg.code === 'ROOM_NOT_FOUND' || msg.code === 'INVALID_SESSION') {
+              clearRetryTimer();
+              reconnectAttemptsRef.current = 0;
+              clearStoredSession();
+              if (sessionPhaseRef.current === 'joined' && msg.code === 'INVALID_SESSION') {
+                setRoom(null);
+                setPlayerId(null);
+                setServerGuessedCodes([]);
+                sessionPhaseRef.current = 'none';
+              }
+            }
+            setError(msg.message);
+            if (wasJoining) {
+              sessionPhaseRef.current = 'none';
+              wsRef.current = null;
+              ws.close();
+              setConnectionState(enabledRef.current ? 'open' : 'idle');
+            }
+            break;
+          }
+        }
+      };
+
+      ws.onerror = () => {
+        if (wsRef.current !== ws) return;
+        setConnectionState('error');
+      };
+
+      ws.onclose = () => {
+        if (wsRef.current !== ws) return;
+        wsRef.current = null;
+
+        if (sessionPhaseRef.current === 'joining') {
+          sessionPhaseRef.current = 'none';
+          setConnectionState('error');
+          setError('Unable to reach multiplayer server right now. Click Retry.');
+          return;
+        }
+
+        setConnectionState((prev) => (prev === 'error' ? 'error' : 'closed'));
+
+        const stored = loadStoredSession();
+        if (
+          enabledRef.current &&
+          stored &&
+          reconnectAttemptsRef.current < 5 &&
+          retryTimerRef.current === null
+        ) {
+          const delays = [1000, 2000, 4000, 6000, 8000] as const;
+          const delayMs = delays[reconnectAttemptsRef.current] ?? 8000;
+          reconnectAttemptsRef.current += 1;
+          retryTimerRef.current = window.setTimeout(() => {
+            retryTimerRef.current = null;
+            const latest = loadStoredSession();
+            if (!enabledRef.current || !latest) return;
+            openRoomSocket(
+              latest.code,
+              {
+                type: 'reconnect_room',
+                code: latest.code,
+                playerId: latest.playerId,
+                reconnectToken: latest.reconnectToken,
+              },
+              'joined',
+            );
+          }, delayMs);
+        }
+      };
+    },
+    [clearRetryTimer, closeActiveSocket],
+  );
+
+  // Restore stored room session OR perform stateless /health check when Multiplayer is active
   useEffect(() => {
     if (!enabled) {
       clearRetryTimer();
       reconnectAttemptsRef.current = 0;
-      if (wsRef.current) {
-        const prev = wsRef.current;
-        wsRef.current = null;
-        prev.close();
-      }
+      sessionPhaseRef.current = 'none';
+      closeActiveSocket();
       setConnectionState('idle');
       return;
     }
 
+    const stored = loadStoredSession();
+    const targetInvite = inviteCodeRef.current?.toUpperCase() ?? null;
+    if (stored && (!targetInvite || stored.code === targetInvite)) {
+      openRoomSocket(
+        stored.code,
+        {
+          type: 'reconnect_room',
+          code: stored.code,
+          playerId: stored.playerId,
+          reconnectToken: stored.reconnectToken,
+        },
+        'joined',
+      );
+      return () => {
+        clearRetryTimer();
+        closeActiveSocket();
+      };
+    }
+
+    if (stored && targetInvite && stored.code !== targetInvite) {
+      clearStoredSession();
+    }
+
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 6000);
     setConnectionState('connecting');
-    const ws = new WebSocket(resolveWebSocketUrl());
-    wsRef.current = ws;
 
-    ws.onopen = () => {
-      if (wsRef.current !== ws) return;
-      clearRetryTimer();
-      reconnectAttemptsRef.current = 0;
-      setConnectionState('open');
-      setError(null);
-
-      const stored = loadStoredSession();
-      const targetInvite = inviteCodeRef.current?.toUpperCase() ?? null;
-      if (stored && (!targetInvite || stored.code === targetInvite)) {
-        ws.send(
-          JSON.stringify({
-            type: 'reconnect_room',
-            code: stored.code,
-            playerId: stored.playerId,
-            reconnectToken: stored.reconnectToken,
-          } satisfies ClientMessage),
-        );
-      } else if (stored && targetInvite && stored.code !== targetInvite) {
-        clearStoredSession();
-      }
-    };
-
-    ws.onmessage = (event) => {
-      if (wsRef.current !== ws) return;
-      let msg: ServerMessage;
-      try {
-        msg = JSON.parse(String(event.data)) as ServerMessage;
-      } catch {
-        return;
-      }
-
-      switch (msg.type) {
-        case 'session_joined': {
-          clockOffsetMsRef.current = msg.serverNowMs - Date.now();
-          setPlayerId(msg.playerId);
-          setRoom(msg.room);
-          setServerGuessedCodes(msg.guessedCodes);
+    const { httpBase } = resolveMultiplayerEndpoints();
+    void fetch(`${httpBase}/health`, { signal: controller.signal })
+      .then((res) => {
+        if (controller.signal.aborted || !enabledRef.current) return;
+        if (res.ok) {
+          setConnectionState('open');
           setError(null);
-          setClosedBanner(null);
-          saveStoredSession({
-            code: msg.room.code,
-            playerId: msg.playerId,
-            reconnectToken: msg.reconnectToken,
-          });
-          break;
+        } else {
+          setConnectionState('error');
         }
-
-        case 'room_state': {
-          clockOffsetMsRef.current = msg.serverNowMs - Date.now();
-          setRoom(msg.room);
-          if (msg.room.phase === 'lobby') {
-            setServerGuessedCodes([]);
-          }
-          if (msg.notice) {
-            setNotice(msg.notice);
-          }
-          break;
-        }
-
-        case 'guess_result': {
-          if (msg.accepted) {
-            setServerGuessedCodes((prev) =>
-              prev.includes(msg.code) ? prev : [...prev, msg.code],
-            );
-          }
-          break;
-        }
-
-        case 'room_closed': {
-          clearRetryTimer();
-          reconnectAttemptsRef.current = 0;
-          clearStoredSession();
-          setRoom(null);
-          setPlayerId(null);
-          setServerGuessedCodes([]);
-          setClosedBanner(msg.message);
-          break;
-        }
-
-        case 'error': {
-          if (msg.code === 'ROOM_NOT_FOUND' || msg.code === 'INVALID_SESSION') {
-            clearRetryTimer();
-            reconnectAttemptsRef.current = 0;
-            clearStoredSession();
-          }
-          setError(msg.message);
-          break;
-        }
-      }
-    };
-
-    ws.onerror = () => {
-      if (wsRef.current !== ws) return;
-      setConnectionState('error');
-    };
-
-    ws.onclose = () => {
-      if (wsRef.current !== ws) return;
-      wsRef.current = null;
-      setConnectionState((prev) => (prev === 'error' ? 'error' : 'closed'));
-
-      const stored = loadStoredSession();
-      if (stored && reconnectAttemptsRef.current < 5 && retryTimerRef.current === null) {
-        const delays = [1000, 2000, 4000, 6000, 8000] as const;
-        const delayMs = delays[reconnectAttemptsRef.current] ?? 8000;
-        reconnectAttemptsRef.current += 1;
-        retryTimerRef.current = window.setTimeout(() => {
-          retryTimerRef.current = null;
-          setReconnectNonce((n) => n + 1);
-        }, delayMs);
-      }
-    };
+      })
+      .catch(() => {
+        if (controller.signal.aborted || !enabledRef.current) return;
+        setConnectionState('error');
+      })
+      .finally(() => {
+        window.clearTimeout(timeoutId);
+      });
 
     return () => {
+      window.clearTimeout(timeoutId);
+      controller.abort();
       clearRetryTimer();
-      if (wsRef.current === ws) {
-        wsRef.current = null;
-      }
-      ws.close();
+      closeActiveSocket();
     };
-  }, [enabled, reconnectNonce, clearRetryTimer]);
+  }, [enabled, healthNonce, openRoomSocket, clearRetryTimer, closeActiveSocket]);
 
   // Synchronized countdown during active multiplayer match
   useEffect(() => {
@@ -278,7 +416,7 @@ export function useMultiplayer({ enabled, inviteCode }: UseMultiplayerOptions) {
   const sendMessage = useCallback((msg: ClientMessage): boolean => {
     const ws = wsRef.current;
     if (!ws || ws.readyState !== WebSocket.OPEN) {
-      setError('Not connected to the multiplayer server. Click Retry Connection.');
+      setError('Not connected to the multiplayer server. Click Retry.');
       return false;
     }
     ws.send(JSON.stringify(msg));
@@ -289,8 +427,23 @@ export function useMultiplayer({ enabled, inviteCode }: UseMultiplayerOptions) {
     clearRetryTimer();
     reconnectAttemptsRef.current = 0;
     setError(null);
-    setReconnectNonce((n) => n + 1);
-  }, [clearRetryTimer]);
+
+    const stored = loadStoredSession();
+    if (stored) {
+      openRoomSocket(
+        stored.code,
+        {
+          type: 'reconnect_room',
+          code: stored.code,
+          playerId: stored.playerId,
+          reconnectToken: stored.reconnectToken,
+        },
+        'joined',
+      );
+    } else {
+      setHealthNonce((n) => n + 1);
+    }
+  }, [clearRetryTimer, openRoomSocket]);
 
   const createRoom = useCallback(
     (opts: {
@@ -302,15 +455,54 @@ export function useMultiplayer({ enabled, inviteCode }: UseMultiplayerOptions) {
       setClosedBanner(null);
       setError(null);
       savePlayerName(opts.playerName.trim());
-      sendMessage({
-        type: 'create_room',
-        playerName: opts.playerName,
-        sizePreset: opts.sizePreset,
-        regions: opts.regions,
-        durationSec: opts.durationSec,
-      });
+
+      const { httpBase } = resolveMultiplayerEndpoints();
+      void fetch(`${httpBase}/api/rooms`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          playerName: opts.playerName,
+          sizePreset: opts.sizePreset,
+          regions: opts.regions,
+          durationSec: opts.durationSec,
+        }),
+      })
+        .then(async (res) => {
+          const data = (await res.json()) as Partial<ClaimRoomResponse> & { message?: string };
+          if (!enabledRef.current) return;
+          if (!res.ok || !data.code || !data.playerId || !data.reconnectToken || !data.room) {
+            setError(data.message ?? 'Unable to create lobby. Please try again.');
+            return;
+          }
+
+          clockOffsetMsRef.current = (data.serverNowMs ?? Date.now()) - Date.now();
+          setPlayerId(data.playerId);
+          setRoom(data.room);
+          setServerGuessedCodes([]);
+          saveStoredSession({
+            code: data.code,
+            playerId: data.playerId,
+            reconnectToken: data.reconnectToken,
+          });
+
+          openRoomSocket(
+            data.code,
+            {
+              type: 'reconnect_room',
+              code: data.code,
+              playerId: data.playerId,
+              reconnectToken: data.reconnectToken,
+            },
+            'joined',
+          );
+        })
+        .catch(() => {
+          if (!enabledRef.current) return;
+          setConnectionState('error');
+          setError('Unable to reach multiplayer server. Click Retry to reconnect.');
+        });
     },
-    [sendMessage],
+    [openRoomSocket],
   );
 
   const joinRoom = useCallback(
@@ -318,13 +510,23 @@ export function useMultiplayer({ enabled, inviteCode }: UseMultiplayerOptions) {
       setClosedBanner(null);
       setError(null);
       savePlayerName(playerName.trim());
-      sendMessage({
-        type: 'join_room',
-        code,
-        playerName,
-      });
+      const normalized = code.replace(/[^a-zA-Z]/g, '').toUpperCase().slice(0, 4);
+      if (normalized.length !== 4) {
+        setError('Enter a 4-letter lobby code.');
+        return;
+      }
+
+      openRoomSocket(
+        normalized,
+        {
+          type: 'join_room',
+          code: normalized,
+          playerName,
+        },
+        'joining',
+      );
     },
-    [sendMessage],
+    [openRoomSocket],
   );
 
   const updateSettings = useCallback(
@@ -377,31 +579,39 @@ export function useMultiplayer({ enabled, inviteCode }: UseMultiplayerOptions) {
   const leaveRoom = useCallback(() => {
     clearRetryTimer();
     reconnectAttemptsRef.current = 0;
+    sessionPhaseRef.current = 'none';
     const ws = wsRef.current;
+    wsRef.current = null;
     if (ws && ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify({ type: 'leave_room' } satisfies ClientMessage));
     }
+    ws?.close();
     clearStoredSession();
     setRoom(null);
     setPlayerId(null);
     setServerGuessedCodes([]);
     setError(null);
     setNotice(null);
+    setConnectionState(enabledRef.current ? 'open' : 'idle');
   }, [clearRetryTimer]);
 
   const closeRoom = useCallback(() => {
     clearRetryTimer();
     reconnectAttemptsRef.current = 0;
+    sessionPhaseRef.current = 'none';
     const ws = wsRef.current;
+    wsRef.current = null;
     if (ws && ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify({ type: 'close_room' } satisfies ClientMessage));
     }
+    ws?.close();
     clearStoredSession();
     setRoom(null);
     setPlayerId(null);
     setServerGuessedCodes([]);
     setError(null);
     setNotice(null);
+    setConnectionState(enabledRef.current ? 'open' : 'idle');
   }, [clearRetryTimer]);
 
   const clearError = useCallback(() => setError(null), []);

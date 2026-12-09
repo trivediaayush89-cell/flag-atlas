@@ -40,3 +40,14 @@ npm run typecheck
 npm test
 npm run build
 ```
+
+### Cloudflare Production Deployment (Workers + Durable Objects)
+
+Multiplayer rooms run globally on Cloudflare Workers + SQLite-backed Durable Objects with WebSocket Hibernation (`worker/index.ts` & `worker/flagRoom.ts`):
+
+```bash
+npx wrangler login
+npm run worker:deploy
+```
+
+Copy the deployed Worker URL (for example `https://flag-atlas-mp.<your-subdomain>.workers.dev`) into Cloudflare Pages (**Settings → Environment variables**) as `VITE_WS_URL` (supporting `wss://` or `https://`), then redeploy your Cloudflare Pages site.
