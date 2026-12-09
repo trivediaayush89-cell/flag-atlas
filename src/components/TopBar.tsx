@@ -37,12 +37,14 @@ interface TopBarProps {
   mpPlayerCount?: number;
   mpMaxPlayers?: number;
   mpRemainingSec?: number;
+  mpPlayerFinished?: boolean;
   onSelectMode: (nextMode: AppMode) => void;
   onSelectDifficulty: (nextDifficulty: QuizDifficulty) => void;
   onSelectRegion: (nextRegion: PracticeRegion) => void;
   onTogglePause: () => void;
   onFinishSession: () => void;
   onRestartSession: () => void;
+  onFinishMultiplayer?: () => void;
   onLeaveMultiplayer?: () => void;
   onOpenStats: () => void;
   onToggleSound: () => void;
@@ -67,18 +69,21 @@ export function TopBar({
   mpPlayerCount = 0,
   mpMaxPlayers = 0,
   mpRemainingSec = 0,
+  mpPlayerFinished = false,
   onSelectMode,
   onSelectDifficulty,
   onSelectRegion,
   onTogglePause,
   onFinishSession,
   onRestartSession,
+  onFinishMultiplayer,
   onLeaveMultiplayer,
   onOpenStats,
   onToggleSound,
   onToggleTheme,
 }: TopBarProps) {
   const [confirmFinish, setConfirmFinish] = useState(false);
+  const [confirmFinishMp, setConfirmFinishMp] = useState(false);
   const [confirmLeaveMp, setConfirmLeaveMp] = useState(false);
 
   useEffect(() => {
@@ -88,6 +93,12 @@ export function TopBar({
   }, [confirmFinish]);
 
   useEffect(() => {
+    if (!confirmFinishMp) return;
+    const id = window.setTimeout(() => setConfirmFinishMp(false), 3200);
+    return () => window.clearTimeout(id);
+  }, [confirmFinishMp]);
+
+  useEffect(() => {
     if (!confirmLeaveMp) return;
     const id = window.setTimeout(() => setConfirmLeaveMp(false), 3200);
     return () => window.clearTimeout(id);
@@ -95,8 +106,9 @@ export function TopBar({
 
   useEffect(() => {
     setConfirmFinish(false);
+    setConfirmFinishMp(false);
     setConfirmLeaveMp(false);
-  }, [mode, status, mpPhase]);
+  }, [mode, status, mpPhase, mpPlayerFinished]);
 
   const isRunningOrPaused = status === 'playing' || status === 'paused';
   const isEnded = status === 'completed' || status === 'timeout' || status === 'gave_up';
@@ -253,10 +265,33 @@ export function TopBar({
                       <span>{formatClock(mpRemainingSec)}</span>
                     </div>
 
+                    {onFinishMultiplayer && !mpPlayerFinished && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConfirmLeaveMp(false);
+                          if (confirmFinishMp) {
+                            setConfirmFinishMp(false);
+                            onFinishMultiplayer();
+                          } else {
+                            setConfirmFinishMp(true);
+                          }
+                        }}
+                        className={`inline-flex h-8 items-center rounded-lg px-2.5 text-xs font-semibold transition-colors ${
+                          confirmFinishMp
+                            ? 'bg-[var(--danger)] text-white'
+                            : 'border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-muted)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        {confirmFinishMp ? 'Confirm Finish?' : 'Finish'}
+                      </button>
+                    )}
+
                     {onLeaveMultiplayer && (
                       <button
                         type="button"
                         onClick={() => {
+                          setConfirmFinishMp(false);
                           if (confirmLeaveMp) {
                             setConfirmLeaveMp(false);
                             onLeaveMultiplayer();

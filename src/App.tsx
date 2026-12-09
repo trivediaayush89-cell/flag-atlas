@@ -516,6 +516,9 @@ export default function App() {
   const activeCode = state.remainingCodes[state.currentIndex];
   const activeCountry = activeCode ? COUNTRY_BY_CODE[activeCode] : undefined;
   const activeHintLevel = activeCode ? (state.hintLevels[activeCode] ?? 0) : 0;
+  const mpSelfPlayerFinished = Boolean(
+    mp.room?.players.find((p) => p.id === mp.playerId)?.finishedAll,
+  );
 
   const mpReconnectBanner =
     mp.connectionState !== 'open' ? (
@@ -560,12 +563,14 @@ export default function App() {
         mpPlayerCount={mp.room?.players.length ?? 0}
         mpMaxPlayers={mp.room?.settings.maxPlayers ?? 0}
         mpRemainingSec={mp.remainingSec}
+        mpPlayerFinished={mpSelfPlayerFinished}
         onSelectMode={handleSelectMode}
         onSelectDifficulty={handleSelectDifficulty}
         onSelectRegion={handleSelectRegion}
         onTogglePause={handleTogglePause}
         onFinishSession={() => dispatch({ type: 'GIVE_UP' })}
         onRestartSession={handleRestartSession}
+        onFinishMultiplayer={mp.finishMatchEarly}
         onLeaveMultiplayer={() => handleLeaveOrCloseMp('leave')}
         onOpenStats={() => setShowStats(true)}
         onToggleSound={() =>
@@ -611,6 +616,7 @@ export default function App() {
             serverGuessedCodes={mp.serverGuessedCodes}
             soundEnabled={prefs.soundEnabled}
             connectionState={mp.connectionState}
+            notice={mp.notice}
             onRetryConnection={mp.retryConnection}
             onSubmitGuess={mp.submitGuess}
           />
@@ -621,6 +627,7 @@ export default function App() {
               room={mp.room}
               playerId={mp.playerId}
               serverGuessedCodes={mp.serverGuessedCodes}
+              notice={mp.notice}
               onReturnToLobby={mp.returnToLobby}
               onLeaveRoom={() => handleLeaveOrCloseMp('leave')}
               onCloseRoom={() => handleLeaveOrCloseMp('close')}

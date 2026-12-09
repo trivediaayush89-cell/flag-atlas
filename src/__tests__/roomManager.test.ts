@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { RoomManager } from '../../server/roomManager';
+import { COUNTRY_BY_CODE } from '../data/countries';
 
 describe('RoomManager', () => {
   it('holds a 4-letter code exclusively until room termination, then releases it for reuse', () => {
@@ -284,5 +285,128 @@ describe('RoomManager', () => {
       },
     ]);
     expect(manager.isCodeActive('EDGE')).toBe(false);
+  });
+
+  it('removes disconnected players mid-match with notices, transfers host ownership, and frees codes immediately on empty close', () => {
+    const now = 20_000;
+    const manager = new RoomManager({
+      now: () => now,
+      codeGenerator: () => 'LIVE',
+      shuffle: (codes) => [...codes],
+    });
+
+    const alice = manager.createRoom({
+      playerName: 'Alice',
+      regions: ['South America'],
+      durationSec: 180,
+    });
+    if (!alice.ok) throw new Error('Expected host');
+    const bob = manager.joinRoom('LIVE', 'Bob');
+    const cara = manager.joinRoom('LIVE', 'Cara');
+    if (!bob.ok || !cara.ok) throw new Error('Expected guests');
+
+    expect(manager.startMatch('LIVE', alice.playerId).ok).toBe(true);
+
+    // Non-host disconnects mid-game
+    const bobLeft = manager.leaveRoom('LIVE', bob.playerId, 'disconnected');
+    expect(bobLeft.terminated).toBe(false);
+    expect(bobLeft.room?.phase).toBe('playing');
+    expect(bobLeft.notice).toBe('Bob disconnected.');
+    expect(bobLeft.room?.players.map((p) => p.name)).toEqual(['Alice', 'Cara']);
+
+    // Host disconnects mid-game -> Cara becomes host and can still submit guesses
+    const aliceLeft = manager.leaveRoom('LIVE', alice.playerId, 'disconnected');
+    expect(aliceLeft.terminated).toBe(false);
+    expect(aliceLeft.room?.phase).toBe('playing');
+    expect(aliceLeft.room?.hostId).toBe(cara.playerId);
+    expect(aliceLeft.notice).toBe('Alice disconnected · Cara is now the host.');
+
+    const caraGuess = manager.submitGuess('LIVE', cara.playerId, 'br', 'Brazil', false);
+    expect(caraGuess.ok).toBe(true);
+    if (caraGuess.ok) {
+      expect(caraGuess.accepted).toBe(true);
+      expect(caraGuess.score).toBe(1);
+    }
+
+    // Last player leaves -> room closes and LIVE code is freed right away
+    const caraLeft = manager.leaveRoom('LIVE', cara.playerId, 'left');
+    expect(caraLeft.terminated).toBe(true);
+    expect(manager.isCodeActive('LIVE')).toBe(false);
+
+    const recreated = manager.createRoom({
+      playerName: 'NewHost',
+      regions: ['Asia'],
+      durationSec: 120,
+    });
+    expect(recreated.ok).toBe(true);
+  });
+
+  it('announces full clears and early finishes, blocks post-finish guesses, and returns to lobby immediately after all finish', () => {
+    let now = 40_000;
+    const manager = new RoomManager({
+      now: () => now,
+      codeGenerator: () => 'DONE',
+      shuffle: (codes) => [...codes],
+    });
+
+    const host = manager.createRoom({
+      playerName: 'Zara',
+      regions: ['South America'],
+      durationSec: 180,
+    });
+    if (!host.ok) throw new Error('Expected host');
+    const guest = manager.joinRoom('DONE', 'Kiran');
+    if (!guest.ok) throw new Error('Expected guest');
+
+    const started = manager.startMatch('DONE', host.playerId);
+    expect(started.ok).toBe(true);
+    if (!started.ok) return;
+    const deck = started.room.deck;
+
+    // Guest finishes early with 1 point
+    now += 1_000;
+    expect(manager.submitGuess('DONE', guest.playerId, deck[0]!, COUNTRY_BY_CODE[deck[0]!]!.name, true).ok).toBe(true);
+    const kiranDone = manager.finishPlayer('DONE', guest.playerId);
+    expect(kiranDone.ok).toBe(true);
+    if (!kiranDone.ok) return;
+    expect(kiranDone.alreadyFinished).toBe(false);
+    expect(kiranDone.notice).toBe(`Kiran finished (1/${deck.length}).`);
+    expect(kiranDone.matchEnded).toBe(false);
+    expect(kiranDone.room.phase).toBe('playing');
+
+    // Duplicate call is idempotent & guesses are blocked after finish
+    const kiranAgain = manager.finishPlayer('DONE', guest.playerId);
+    expect(kiranAgain.ok).toBe(true);
+    if (kiranAgain.ok) expect(kiranAgain.alreadyFinished).toBe(true);
+
+    const blockedGuess = manager.submitGuess('DONE', guest.playerId, deck[1]!, COUNTRY_BY_CODE[deck[1]!]!.name, true);
+    expect(blockedGuess.ok).toBe(true);
+    if (blockedGuess.ok) expect(blockedGuess.accepted).toBe(false);
+
+    // Host solves every flag -> announces all flags solved & triggers immediate all_finished
+    let lastNotice: string | undefined;
+    let lastEnded = false;
+    let lastPhase = 'playing';
+    for (const code of deck) {
+      now += 400;
+      const res = manager.submitGuess('DONE', host.playerId, code, COUNTRY_BY_CODE[code]!.name, true);
+      expect(res.ok).toBe(true);
+      if (res.ok) {
+        lastNotice = res.notice;
+        lastEnded = res.matchEnded;
+        lastPhase = res.room.phase;
+      }
+    }
+    expect(lastNotice).toBe(`Zara finished all ${deck.length} flags!`);
+    expect(lastEnded).toBe(true);
+    expect(lastPhase).toBe('finished');
+
+    // Host brings lobby back immediately
+    const back = manager.returnToLobby('DONE', host.playerId);
+    expect(back.ok).toBe(true);
+    if (back.ok) {
+      expect(back.room.phase).toBe('lobby');
+      expect(back.room.players.every((p) => !p.finishedAll && p.score === 0)).toBe(true);
+    }
   });
 });

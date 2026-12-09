@@ -133,7 +133,7 @@ export function useMultiplayer({ enabled, inviteCode }: UseMultiplayerOptions) {
   const [room, setRoom] = useState<PublicRoomState | null>(null);
   const [serverGuessedCodes, setServerGuessedCodes] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [noticeState, setNoticeState] = useState<{ text: string; seq: number } | null>(null);
   const [closedBanner, setClosedBanner] = useState<string | null>(null);
   const [remainingSec, setRemainingSec] = useState(0);
   const [healthNonce, setHealthNonce] = useState(0);
@@ -218,7 +218,8 @@ export function useMultiplayer({ enabled, inviteCode }: UseMultiplayerOptions) {
               setServerGuessedCodes([]);
             }
             if (msg.notice) {
-              setNotice(msg.notice);
+              const text = msg.notice;
+              setNoticeState((prev) => ({ text, seq: (prev?.seq ?? 0) + 1 }));
             }
             break;
           }
@@ -242,6 +243,7 @@ export function useMultiplayer({ enabled, inviteCode }: UseMultiplayerOptions) {
             setRoom(null);
             setPlayerId(null);
             setServerGuessedCodes([]);
+            setNoticeState(null);
             setClosedBanner(msg.message);
             setConnectionState(enabledRef.current ? 'open' : 'idle');
             break;
@@ -253,11 +255,15 @@ export function useMultiplayer({ enabled, inviteCode }: UseMultiplayerOptions) {
               clearRetryTimer();
               reconnectAttemptsRef.current = 0;
               clearStoredSession();
-              if (sessionPhaseRef.current === 'joined' && msg.code === 'INVALID_SESSION') {
+              if (sessionPhaseRef.current === 'joined') {
+                sessionPhaseRef.current = 'none';
+                wsRef.current = null;
+                ws.close();
                 setRoom(null);
                 setPlayerId(null);
                 setServerGuessedCodes([]);
-                sessionPhaseRef.current = 'none';
+                setNoticeState(null);
+                setConnectionState(enabledRef.current ? 'open' : 'idle');
               }
             }
             setError(msg.message);
@@ -406,12 +412,33 @@ export function useMultiplayer({ enabled, inviteCode }: UseMultiplayerOptions) {
     return () => window.clearInterval(id);
   }, [room]);
 
+  // Synchronously close socket when closing/leaving tab mid-session
+  useEffect(() => {
+    if (!enabled) return;
+    const handlePageHide = () => {
+      if (sessionPhaseRef.current !== 'joined') return;
+      const ws = wsRef.current;
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        clearStoredSession();
+        sessionPhaseRef.current = 'none';
+        wsRef.current = null;
+        try {
+          ws.close(1000, 'Tab closed');
+        } catch {
+          // Ignore close errors during page teardown
+        }
+      }
+    };
+    window.addEventListener('pagehide', handlePageHide);
+    return () => window.removeEventListener('pagehide', handlePageHide);
+  }, [enabled]);
+
   // Auto-clear transient notices
   useEffect(() => {
-    if (!notice) return;
-    const id = window.setTimeout(() => setNotice(null), 4000);
+    if (!noticeState) return;
+    const id = window.setTimeout(() => setNoticeState(null), 4000);
     return () => window.clearTimeout(id);
-  }, [notice]);
+  }, [noticeState]);
 
   const sendMessage = useCallback((msg: ClientMessage): boolean => {
     const ws = wsRef.current;
@@ -563,6 +590,11 @@ export function useMultiplayer({ enabled, inviteCode }: UseMultiplayerOptions) {
     [sendMessage],
   );
 
+  const finishMatchEarly = useCallback(() => {
+    setError(null);
+    sendMessage({ type: 'finish_player' });
+  }, [sendMessage]);
+
   const returnToLobby = useCallback(() => {
     setError(null);
     sendMessage({ type: 'return_to_lobby' });
@@ -591,7 +623,7 @@ export function useMultiplayer({ enabled, inviteCode }: UseMultiplayerOptions) {
     setPlayerId(null);
     setServerGuessedCodes([]);
     setError(null);
-    setNotice(null);
+    setNoticeState(null);
     setConnectionState(enabledRef.current ? 'open' : 'idle');
   }, [clearRetryTimer]);
 
@@ -610,7 +642,7 @@ export function useMultiplayer({ enabled, inviteCode }: UseMultiplayerOptions) {
     setPlayerId(null);
     setServerGuessedCodes([]);
     setError(null);
-    setNotice(null);
+    setNoticeState(null);
     setConnectionState(enabledRef.current ? 'open' : 'idle');
   }, [clearRetryTimer]);
 
@@ -624,7 +656,7 @@ export function useMultiplayer({ enabled, inviteCode }: UseMultiplayerOptions) {
     serverGuessedCodes,
     remainingSec,
     error,
-    notice,
+    notice: noticeState?.text ?? null,
     closedBanner,
     retryConnection,
     createRoom,
@@ -632,6 +664,7 @@ export function useMultiplayer({ enabled, inviteCode }: UseMultiplayerOptions) {
     updateSettings,
     startMatch,
     submitGuess,
+    finishMatchEarly,
     returnToLobby,
     kickPlayer,
     leaveRoom,

@@ -24,6 +24,7 @@ const TEXT_DECODER = new TextDecoder();
 export class FlagRoom extends DurableObject<WorkerEnv> {
   private readonly engine = new SingleRoomEngine();
   private readonly rateBuckets = new WeakMap<WebSocket, RateBucket>();
+  private readonly detachedSockets = new WeakSet<WebSocket>();
 
   constructor(ctx: DurableObjectState, env: WorkerEnv) {
     super(ctx, env);
@@ -36,6 +37,7 @@ export class FlagRoom extends DurableObject<WorkerEnv> {
   }
 
   private getAttachment(ws: WebSocket): SocketAttachment | null {
+    if (this.detachedSockets.has(ws)) return null;
     try {
       const raw = ws.deserializeAttachment() as Partial<SocketAttachment> | null;
       return raw && typeof raw.playerId === 'string' ? { playerId: raw.playerId } : null;
@@ -45,6 +47,7 @@ export class FlagRoom extends DurableObject<WorkerEnv> {
   }
 
   private clearAttachment(ws: WebSocket): void {
+    this.detachedSockets.add(ws);
     try {
       ws.serializeAttachment(null);
     } catch {
@@ -210,7 +213,10 @@ export class FlagRoom extends DurableObject<WorkerEnv> {
     return new Response('Not found', { status: 404 });
   }
 
-  private detachSocket(ws: WebSocket): boolean {
+  private detachSocket(
+    ws: WebSocket,
+    reason: 'left' | 'disconnected' = 'left',
+  ): boolean {
     const att = this.getAttachment(ws);
     if (!att) return false;
 
@@ -220,7 +226,7 @@ export class FlagRoom extends DurableObject<WorkerEnv> {
       .some((other) => other !== ws && this.getAttachment(other)?.playerId === att.playerId);
     if (hasAnother) return false;
 
-    const outcome = this.engine.leavePlayer(att.playerId);
+    const outcome = this.engine.leavePlayer(att.playerId, reason);
     if (!outcome.terminated && outcome.room) {
       this.broadcastRoomState(outcome.room, outcome.notice);
     }
@@ -257,6 +263,7 @@ export class FlagRoom extends DurableObject<WorkerEnv> {
           return;
         }
 
+        this.detachedSockets.delete(ws);
         ws.serializeAttachment({ playerId: res.playerId } satisfies SocketAttachment);
         this.sendToSocket(ws, {
           type: 'session_joined',
@@ -297,6 +304,7 @@ export class FlagRoom extends DurableObject<WorkerEnv> {
         }
 
         this.closeSocketsForPlayer(msg.playerId, ws, 'Reconnected in another session', 4000);
+        this.detachedSockets.delete(ws);
         ws.serializeAttachment({ playerId: msg.playerId } satisfies SocketAttachment);
 
         this.sendToSocket(ws, {
@@ -395,7 +403,29 @@ export class FlagRoom extends DurableObject<WorkerEnv> {
           score: res.score,
         });
         if (res.accepted) {
-          this.broadcastRoomState(res.room);
+          this.broadcastRoomState(res.room, res.notice);
+          await this.persistAndSchedule();
+        }
+        break;
+      }
+
+      case 'finish_player': {
+        const att = this.getAttachment(ws);
+        if (!att) return;
+
+        const res = this.engine.finishPlayer(att.playerId);
+        if (!res.ok) {
+          if (res.timedOutRoom) {
+            this.broadcastRoomState(res.timedOutRoom);
+            await this.persistAndSchedule();
+          } else {
+            this.sendToSocket(ws, { type: 'error', code: res.code, message: res.message });
+          }
+          return;
+        }
+
+        if (!res.alreadyFinished) {
+          this.broadcastRoomState(res.room, res.notice);
           await this.persistAndSchedule();
         }
         break;
@@ -556,24 +586,25 @@ export class FlagRoom extends DurableObject<WorkerEnv> {
   }
 
   private async handleDisconnect(ws: WebSocket): Promise<void> {
-    const att = this.getAttachment(ws);
-    if (!att) return;
-    this.clearAttachment(ws);
-
-    const hasAnother = this.ctx
-      .getWebSockets()
-      .some((other) => other !== ws && this.getAttachment(other)?.playerId === att.playerId);
-    if (hasAnother) return;
-
-    const updated = this.engine.markDisconnected(att.playerId);
-    if (updated) {
-      this.broadcastRoomState(updated);
+    if (this.detachSocket(ws, 'disconnected')) {
       await this.persistAndSchedule();
     }
   }
 
-  async webSocketClose(ws: WebSocket): Promise<void> {
+  async webSocketClose(
+    ws: WebSocket,
+    code: number,
+    reason: string,
+    _wasClean: boolean,
+  ): Promise<void> {
     await this.handleDisconnect(ws);
+    try {
+      const safeCode = code === 1000 || (code >= 3000 && code <= 4999) ? code : 1000;
+      const safeReason = new TextEncoder().encode(reason).byteLength <= 120 ? reason : 'Closed';
+      ws.close(safeCode, safeReason);
+    } catch {
+      // Socket may already be closed
+    }
   }
 
   async webSocketError(ws: WebSocket): Promise<void> {

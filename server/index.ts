@@ -64,14 +64,18 @@ function scheduleMatchTimeout(room: PublicRoomState): void {
   matchTimers.set(room.code, handle);
 }
 
-function detachSocketFromExistingSession(ws: WebSocket): void {
+function detachSocketFromExistingSession(
+  ws: WebSocket,
+  reason: 'left' | 'disconnected' = 'left',
+): void {
   const prev = socketSessions.get(ws);
   if (!prev) return;
   socketSessions.delete(ws);
-  if (playerSockets.get(prev.playerId) === ws) {
-    playerSockets.delete(prev.playerId);
+  if (playerSockets.get(prev.playerId) !== ws) {
+    return;
   }
-  const outcome = roomManager.leaveRoom(prev.roomCode, prev.playerId);
+  playerSockets.delete(prev.playerId);
+  const outcome = roomManager.leaveRoom(prev.roomCode, prev.playerId, reason);
   if (outcome.terminated) {
     clearMatchTimer(prev.roomCode);
   } else if (outcome.room) {
@@ -271,7 +275,29 @@ function handleMessage(ws: WebSocket, msg: ClientMessage): void {
         if (res.matchEnded) {
           clearMatchTimer(session.roomCode);
         }
-        broadcastRoomState(res.room);
+        broadcastRoomState(res.room, res.notice);
+      }
+      break;
+    }
+
+    case 'finish_player': {
+      const session = socketSessions.get(ws);
+      if (!session) return;
+      const res = roomManager.finishPlayer(session.roomCode, session.playerId);
+      if (!res.ok) {
+        if (res.timedOutRoom) {
+          clearMatchTimer(session.roomCode);
+          broadcastRoomState(res.timedOutRoom);
+        } else {
+          sendToSocket(ws, { type: 'error', code: res.code, message: res.message });
+        }
+        return;
+      }
+      if (!res.alreadyFinished) {
+        if (res.matchEnded) {
+          clearMatchTimer(session.roomCode);
+        }
+        broadcastRoomState(res.room, res.notice);
       }
       break;
     }
@@ -542,16 +568,7 @@ wss.on('connection', (ws) => {
   });
 
   ws.on('close', () => {
-    const session = socketSessions.get(ws);
-    if (!session) return;
-    socketSessions.delete(ws);
-    if (playerSockets.get(session.playerId) === ws) {
-      playerSockets.delete(session.playerId);
-    }
-    const updated = roomManager.markDisconnected(session.roomCode, session.playerId);
-    if (updated) {
-      broadcastRoomState(updated);
-    }
+    detachSocketFromExistingSession(ws, 'disconnected');
   });
 });
 

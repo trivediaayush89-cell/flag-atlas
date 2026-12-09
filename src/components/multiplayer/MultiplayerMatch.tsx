@@ -19,6 +19,7 @@ interface MultiplayerMatchProps {
   serverGuessedCodes: readonly string[];
   soundEnabled: boolean;
   connectionState: WsConnectionState;
+  notice?: string | null;
   onRetryConnection: () => void;
   onSubmitGuess: (countryCode: string, guess: string, viaEnter: boolean) => boolean;
 }
@@ -67,6 +68,7 @@ export function MultiplayerMatch({
   serverGuessedCodes,
   soundEnabled,
   connectionState,
+  notice,
   onRetryConnection,
   onSubmitGuess,
 }: MultiplayerMatchProps) {
@@ -339,6 +341,17 @@ export function MultiplayerMatch({
     });
   }, []);
 
+  const myServerPlayer = room.players.find((p) => p.id === playerId);
+  const totalFlags = room.deck.length || room.settings.totalFlags;
+  const activeCode = matchState.remainingCodes[matchState.currentIndex];
+  const activeCountry = activeCode ? COUNTRY_BY_CODE[activeCode] : undefined;
+  const hasFinishedLocally =
+    matchState.remainingCodes.length === 0 || Boolean(myServerPlayer?.finishedAll);
+  const solvedAllFlags =
+    matchState.remainingCodes.length === 0 ||
+    (myServerPlayer !== undefined && myServerPlayer.score >= totalFlags);
+  const remainingPlayersCount = room.players.filter((p) => !p.finishedAll).length;
+
   // Keyboard shortcuts: Left/Right flag cycling, Alt blocked hint notice, Escape drawers
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -359,7 +372,7 @@ export function MultiplayerMatch({
       const drawerOpen = sidebarOpen || standingsOpen;
 
       if (e.key === 'Alt' && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
-        if (!drawerOpen) {
+        if (!drawerOpen && !hasFinishedLocally) {
           e.preventDefault();
           if (!e.repeat) {
             altAloneRef.current = true;
@@ -372,7 +385,7 @@ export function MultiplayerMatch({
         altAloneRef.current = false;
       }
 
-      if (drawerOpen) return;
+      if (drawerOpen || hasFinishedLocally) return;
 
       const target = e.target as HTMLElement | null;
       if (target?.tagName === 'SELECT') return;
@@ -392,7 +405,7 @@ export function MultiplayerMatch({
       if (e.key === 'Alt') {
         const trigger = altAloneRef.current;
         altAloneRef.current = false;
-        if (!sidebarOpen && !standingsOpen) {
+        if (!sidebarOpen && !standingsOpen && !hasFinishedLocally) {
           e.preventDefault();
           if (trigger) {
             showHintsDisabledNotice();
@@ -417,6 +430,7 @@ export function MultiplayerMatch({
   }, [
     sidebarOpen,
     standingsOpen,
+    hasFinishedLocally,
     focusInputToEnd,
     handleNext,
     handlePrev,
@@ -437,12 +451,6 @@ export function MultiplayerMatch({
     1,
     sortedStandings.findIndex((p) => p.id === playerId) + 1,
   );
-  const myServerPlayer = room.players.find((p) => p.id === playerId);
-  const totalFlags = room.deck.length || room.settings.totalFlags;
-
-  const activeCode = matchState.remainingCodes[matchState.currentIndex];
-  const activeCountry = activeCode ? COUNTRY_BY_CODE[activeCode] : undefined;
-  const solvedAllLocal = matchState.remainingCodes.length === 0;
 
   const standingsListContent = (
     <ul className="space-y-1.5" aria-label="Live player standings">
@@ -464,6 +472,12 @@ export function MultiplayerMatch({
                   #{idx + 1}
                 </span>
                 <span className="truncate font-semibold text-[var(--text-primary)]">{p.name}</span>
+                {p.finishedAll && (
+                  <Check
+                    className="h-3 w-3 shrink-0 text-[var(--success)]"
+                    aria-label="Finished"
+                  />
+                )}
               </div>
               <span className="font-mono-tabular shrink-0 font-bold text-[var(--text-primary)]">
                 {p.score}/{totalFlags}
@@ -606,11 +620,21 @@ export function MultiplayerMatch({
               </h2>
             </div>
             <span className="font-mono-tabular text-[11px] font-semibold text-[var(--text-muted)]">
-              {room.players.length} players
+              {room.players.length} {room.players.length === 1 ? 'player' : 'players'}
             </span>
           </div>
           <div className="atlas-scroll max-h-[300px] overflow-y-auto">{standingsListContent}</div>
         </aside>
+
+        {notice && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="pointer-events-none absolute left-1/2 top-3 z-30 w-max max-w-[calc(100%-96px)] -translate-x-1/2 truncate rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 px-3.5 py-1 text-center text-xs font-medium text-[var(--text-primary)] shadow-sm backdrop-blur-sm"
+          >
+            {notice}
+          </div>
+        )}
 
         {connectionState !== 'open' && (
           <div
@@ -636,13 +660,15 @@ export function MultiplayerMatch({
           </div>
         )}
 
-        {solvedAllLocal ? (
+        {hasFinishedLocally ? (
           <div className="mx-3 w-full max-w-[460px] rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 text-center shadow-sm">
             <div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-full bg-[var(--success-soft)] text-[var(--success)]">
               <Check className="h-5 w-5" aria-hidden="true" />
             </div>
             <h2 className="text-lg font-bold tracking-tight text-[var(--text-primary)]">
-              All {totalFlags} Flags Solved!
+              {solvedAllFlags
+                ? `All ${totalFlags} Flags Solved!`
+                : `Score Submitted (${myServerPlayer?.score ?? matchState.guessed.length}/${totalFlags})`}
             </h2>
             <p className="mt-1 text-xs text-[var(--text-muted)]">
               Finished in{' '}
@@ -661,7 +687,14 @@ export function MultiplayerMatch({
                     : 0,
                 )}
               </span>
-              . Waiting for remaining players or timer...
+              {remainingPlayersCount > 0 ? (
+                <>
+                  . Waiting for {remainingPlayersCount} remaining{' '}
+                  {remainingPlayersCount === 1 ? 'player' : 'players'}...
+                </>
+              ) : (
+                '.'
+              )}
             </p>
             <div className="mt-4 text-left">{standingsListContent}</div>
           </div>

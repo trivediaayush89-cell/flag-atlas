@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { SingleRoomEngine } from '../../shared/singleRoom';
+import { COUNTRY_BY_CODE } from '../data/countries';
 
 describe('SingleRoomEngine (Durable Object state engine)', () => {
   it('claims room atomically, guards CODE_IN_USE, survives snapshot round-trip, and frees on close', () => {
@@ -162,5 +163,156 @@ describe('SingleRoomEngine (Durable Object state engine)', () => {
     expect(expiredSweep.terminated).toBe(true);
     expect(expiredSweep.affectedPlayerIds).toEqual([guest.playerId]);
     expect(engine.isActive()).toBe(false);
+  });
+
+  it('immediately removes disconnected players with notices, transfers host mid-match, and terminates empty rooms', () => {
+    let now = 5_000;
+    const engine = new SingleRoomEngine({
+      now: () => now,
+      shuffle: (codes) => [...codes],
+    });
+
+    const alpha = engine.claimRoom({
+      code: 'MIDG',
+      playerName: 'Alpha',
+      regions: ['South America'],
+      durationSec: 120,
+      connectImmediately: true,
+    });
+    if (!alpha.ok) throw new Error('Expected host');
+    const beta = engine.joinPlayer('Beta');
+    const gamma = engine.joinPlayer('Gamma');
+    if (!beta.ok || !gamma.ok) throw new Error('Expected guests');
+
+    // Non-host disconnect in lobby removes them and returns concise 1-line notice
+    const betaOut = engine.leavePlayer(beta.playerId, 'disconnected');
+    expect(betaOut.terminated).toBe(false);
+    expect(betaOut.notice).toBe('Beta disconnected.');
+    expect(betaOut.room?.players.map((p) => p.id)).toEqual([alpha.playerId, gamma.playerId]);
+
+    // Start match, then host disconnects mid-game -> host transfers and match stays active
+    const started = engine.startMatch(alpha.playerId);
+    expect(started.ok).toBe(true);
+
+    const alphaOut = engine.leavePlayer(alpha.playerId, 'disconnected');
+    expect(alphaOut.terminated).toBe(false);
+    expect(alphaOut.room?.phase).toBe('playing');
+    expect(alphaOut.room?.hostId).toBe(gamma.playerId);
+    expect(alphaOut.notice).toBe('Alpha disconnected · Gamma is now the host.');
+    expect(alphaOut.room?.players.map((p) => p.id)).toEqual([gamma.playerId]);
+
+    // Last player disconnecting mid-game terminates the room immediately
+    const gammaOut = engine.leavePlayer(gamma.playerId, 'disconnected');
+    expect(gammaOut.terminated).toBe(true);
+    expect(gammaOut.room).toBeNull();
+    expect(engine.isActive()).toBe(false);
+
+    // Also terminates immediately if last player leaves during finished phase
+    const soloHost = engine.claimRoom({
+      code: 'ENDR',
+      playerName: 'Solo',
+      regions: ['South America'],
+      durationSec: 60,
+      connectImmediately: true,
+    });
+    if (!soloHost.ok) throw new Error('Expected solo host');
+    expect(engine.startMatch(soloHost.playerId).ok).toBe(true);
+    expect(engine.finishMatch('timeout')?.phase).toBe('finished');
+    const soloOut = engine.leavePlayer(soloHost.playerId, 'left');
+    expect(soloOut.terminated).toBe(true);
+    expect(engine.isActive()).toBe(false);
+  });
+
+  it('announces full clear or early finishPlayer, rejects further guesses, finishes immediately when all done, and returns to lobby', () => {
+    let now = 30_000;
+    const engine = new SingleRoomEngine({
+      now: () => now,
+      shuffle: (codes) => [...codes],
+    });
+
+    const host = engine.claimRoom({
+      code: 'FINN',
+      playerName: 'Nadia',
+      regions: ['South America'],
+      durationSec: 180,
+      connectImmediately: true,
+    });
+    if (!host.ok) throw new Error('Expected host');
+    const guest = engine.joinPlayer('Rohan');
+    if (!guest.ok) throw new Error('Expected guest');
+
+    const started = engine.startMatch(host.playerId);
+    expect(started.ok).toBe(true);
+    if (!started.ok) return;
+
+    const deck = started.room.deck;
+    // Guest solves all flags -> emits "Rohan finished all 12 flags!" notice
+    let lastNotice: string | undefined;
+    for (const code of deck) {
+      now += 500;
+      const g = engine.submitGuess(guest.playerId, code, COUNTRY_BY_CODE[code]!.name, true);
+      expect(g.ok).toBe(true);
+      if (g.ok) lastNotice = g.notice;
+    }
+    expect(lastNotice).toBe(`Rohan finished all ${deck.length} flags!`);
+    expect(engine.getPublicState()?.phase).toBe('playing');
+
+    // Host solves 2 flags then finishes early
+    now += 1_000;
+    expect(engine.submitGuess(host.playerId, deck[0]!, COUNTRY_BY_CODE[deck[0]!]!.name, true).ok).toBe(true);
+    expect(engine.submitGuess(host.playerId, deck[1]!, COUNTRY_BY_CODE[deck[1]!]!.name, true).ok).toBe(true);
+
+    // Finish early while still another flag left -> no wait for timer, returns all_finished
+    const earlyFinish = engine.finishPlayer(host.playerId);
+    expect(earlyFinish.ok).toBe(true);
+    if (!earlyFinish.ok) return;
+    expect(earlyFinish.alreadyFinished).toBe(false);
+    expect(earlyFinish.notice).toBe(`Nadia finished (2/${deck.length}).`);
+    expect(earlyFinish.matchEnded).toBe(true);
+    expect(earlyFinish.room.phase).toBe('finished');
+    expect(earlyFinish.room.endReason).toBe('all_finished');
+
+    // Start a second match where Host finishes early FIRST while Guest keeps playing
+    const rematch = engine.returnToLobby(host.playerId);
+    expect(rematch.ok).toBe(true);
+    expect(rematch.ok && rematch.room.phase).toBe('lobby');
+    expect(rematch.ok && rematch.room.players.every((p) => !p.finishedAll && p.score === 0)).toBe(true);
+
+    const started2 = engine.startMatch(host.playerId);
+    expect(started2.ok).toBe(true);
+    if (!started2.ok) return;
+
+    const hostFinishFirst = engine.finishPlayer(host.playerId);
+    expect(hostFinishFirst.ok).toBe(true);
+    if (!hostFinishFirst.ok) return;
+    expect(hostFinishFirst.notice).toBe(`Nadia finished (0/${deck.length}).`);
+    expect(hostFinishFirst.matchEnded).toBe(false);
+    expect(hostFinishFirst.room.phase).toBe('playing');
+
+    // Duplicate finishPlayer is idempotent without duplicate notice
+    const repeat = engine.finishPlayer(host.playerId);
+    expect(repeat.ok).toBe(true);
+    if (repeat.ok) {
+      expect(repeat.alreadyFinished).toBe(true);
+      expect(repeat.notice).toBeUndefined();
+    }
+
+    // Finished player cannot submit further guesses
+    const postGuess = engine.submitGuess(host.playerId, deck[0]!, COUNTRY_BY_CODE[deck[0]!]!.name, true);
+    expect(postGuess.ok).toBe(true);
+    if (postGuess.ok) {
+      expect(postGuess.accepted).toBe(false);
+      expect(postGuess.score).toBe(0);
+    }
+
+    // Last unfinished player finishes -> match ends immediately
+    const guestFinishes = engine.finishPlayer(guest.playerId);
+    expect(guestFinishes.ok).toBe(true);
+    if (guestFinishes.ok) {
+      expect(guestFinishes.notice).toBe(`Rohan finished (0/${deck.length}).`);
+      expect(guestFinishes.matchEnded).toBe(true);
+      expect(guestFinishes.room.phase).toBe('finished');
+      expect(guestFinishes.room.endReason).toBe('all_finished');
+    }
   });
 });

@@ -8,6 +8,7 @@ interface MultiplayerResultsProps {
   room: PublicRoomState;
   playerId: string;
   serverGuessedCodes: readonly string[];
+  notice?: string | null;
   onReturnToLobby: () => void;
   onLeaveRoom: () => void;
   onCloseRoom: () => void;
@@ -17,6 +18,7 @@ export function MultiplayerResults({
   room,
   playerId,
   serverGuessedCodes,
+  notice,
   onReturnToLobby,
   onLeaveRoom,
   onCloseRoom,
@@ -49,7 +51,7 @@ export function MultiplayerResults({
             </h1>
             <p className="mt-0.5 text-xs text-[var(--text-muted)]">
               {room.endReason === 'all_finished'
-                ? 'All players finished the deck'
+                ? 'All players finished'
                 : 'Timer expired — all scores auto-submitted'}{' '}
               &middot; Room <span className="font-mono-tabular font-semibold">{room.code}</span>{' '}
               &middot; {room.settings.regions.join(', ')}
@@ -60,6 +62,16 @@ export function MultiplayerResults({
             {totalFlags} flags
           </span>
         </div>
+
+        {notice && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="mx-5 mt-4 truncate rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-2 text-xs font-medium text-[var(--text-primary)]"
+          >
+            {notice}
+          </div>
+        )}
 
         {/* Leaderboard + Missed Flags */}
         <div className="space-y-5 p-5">
@@ -174,6 +186,16 @@ export function MultiplayerResults({
                 Keep the same room code for a rematch or close the lobby.
               </span>
               <div className="flex flex-wrap items-center gap-2">
+                {room.players.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={onLeaveRoom}
+                    className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-xs font-semibold text-[var(--text-primary)] hover:border-[var(--border-strong)]"
+                  >
+                    Leave
+                  </button>
+                )}
+
                 <button
                   type="button"
                   onClick={() => {
@@ -206,7 +228,7 @@ export function MultiplayerResults({
           ) : (
             <>
               <span className="text-xs font-medium text-[var(--text-muted)]">
-                Waiting for <strong className="text-[var(--text-primary)]">{hostPlayer?.name ?? 'host'}</strong> to start another round...
+                Waiting for <strong className="text-[var(--text-primary)]">{hostPlayer?.name ?? 'host'}</strong> to return to the lobby...
               </span>
               <button
                 type="button"

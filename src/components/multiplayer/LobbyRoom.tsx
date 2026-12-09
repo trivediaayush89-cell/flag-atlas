@@ -157,17 +157,17 @@ export function LobbyRoom({
     <div className="atlas-scroll flex w-full flex-1 items-start justify-center overflow-y-auto px-3 py-4 sm:items-center sm:px-6 sm:py-6">
       <div className="w-full max-w-[820px] space-y-4">
         {/* Top Room Code & Share Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3.5 sm:px-5">
-          <div className="flex flex-wrap items-center gap-3">
-            <div>
-              <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--text-muted)]">
-                Lobby Code
-              </span>
+        <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3.5 sm:px-5">
+          <span className="mb-1.5 block text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--text-muted)]">
+            Lobby Code
+          </span>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-3">
               <button
                 type="button"
                 onClick={() => void handleCopyCode()}
                 title="Copy 4-letter lobby code"
-                className="group mt-0.5 inline-flex items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-1 transition-colors hover:border-[var(--border-strong)]"
+                className="group inline-flex h-11 items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 transition-colors hover:border-[var(--border-strong)]"
               >
                 <span className="font-mono-tabular text-2xl font-bold tracking-[0.22em] text-[var(--text-primary)] sm:text-3xl">
                   {room.code}
@@ -181,38 +181,38 @@ export function LobbyRoom({
                   />
                 )}
               </button>
+
+              <button
+                type="button"
+                onClick={() => void handleShareLink()}
+                className={`inline-flex h-11 items-center gap-1.5 rounded-xl border px-3.5 text-xs font-semibold transition-colors ${
+                  copiedType === 'link'
+                    ? 'border-[var(--success)] bg-[var(--success-soft)] text-[var(--success)]'
+                    : 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--accent-contrast)]'
+                }`}
+              >
+                {copiedType === 'link' ? (
+                  <>
+                    <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Invite Link Copied!</span>
+                  </>
+                ) : (
+                  <>
+                    <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Share Code Link</span>
+                  </>
+                )}
+              </button>
             </div>
 
-            <button
-              type="button"
-              onClick={() => void handleShareLink()}
-              className={`inline-flex h-10 items-center gap-1.5 rounded-xl border px-3.5 text-xs font-semibold transition-colors ${
-                copiedType === 'link'
-                  ? 'border-[var(--success)] bg-[var(--success-soft)] text-[var(--success)]'
-                  : 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--accent-contrast)]'
-              }`}
-            >
-              {copiedType === 'link' ? (
-                <>
-                  <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Invite Link Copied!</span>
-                </>
-              ) : (
-                <>
-                  <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Share Code Link</span>
-                </>
-              )}
-            </button>
-          </div>
-
-          <div className="font-mono-tabular flex flex-wrap items-center gap-2 text-xs text-[var(--text-muted)]">
-            <span className="rounded-lg bg-[var(--bg-mat)] px-2.5 py-1 font-semibold text-[var(--text-primary)]">
-              {room.players.length} / {room.settings.maxPlayers} players
-            </span>
-            <span className="rounded-lg bg-[var(--bg-mat)] px-2.5 py-1">
-              {room.settings.totalFlags} flags &middot; {durationMinutesLabel}
-            </span>
+            <div className="font-mono-tabular flex flex-wrap items-center gap-2 text-xs text-[var(--text-muted)]">
+              <span className="inline-flex h-9 items-center rounded-lg bg-[var(--bg-mat)] px-2.5 font-semibold text-[var(--text-primary)]">
+                {room.players.length} / {room.settings.maxPlayers} players
+              </span>
+              <span className="inline-flex h-9 items-center rounded-lg bg-[var(--bg-mat)] px-2.5">
+                {room.settings.totalFlags} flags &middot; {durationMinutesLabel}
+              </span>
+            </div>
           </div>
         </div>
 

@@ -601,6 +601,14 @@ export class SingleRoomEngine {
     return { ok: true, room: this.getPublicState()! };
   }
 
+  private areAllPlayersFinished(room: InternalRoomState): boolean {
+    if (room.players.size === 0) return false;
+    for (const p of room.players.values()) {
+      if (!p.finishedAll) return false;
+    }
+    return true;
+  }
+
   submitGuess(
     playerId: string,
     countryCode: string,
@@ -612,6 +620,7 @@ export class SingleRoomEngine {
         accepted: boolean;
         score: number;
         matchEnded: boolean;
+        notice?: string;
         room: PublicRoomState;
       }
     | (SingleRoomError & { timedOutRoom?: PublicRoomState }) {
@@ -639,7 +648,11 @@ export class SingleRoomEngine {
     }
 
     const normalizedCode = countryCode.toLowerCase();
-    if (!room.deckSet.has(normalizedCode) || player.guessedCodes.includes(normalizedCode)) {
+    if (
+      player.finishedAll ||
+      !room.deckSet.has(normalizedCode) ||
+      player.guessedCodes.includes(normalizedCode)
+    ) {
       return {
         ok: true,
         accepted: false,
@@ -665,19 +678,14 @@ export class SingleRoomEngine {
     player.lastCorrectAtMs = nowMs;
     room.lastActivityMs = nowMs;
 
+    let notice: string | undefined;
     if (player.score >= room.deck.length) {
       player.finishedAll = true;
       player.finishedAtMs = nowMs;
+      notice = `${player.name} finished all ${room.deck.length} flags!`;
     }
 
-    let allFinished = room.players.size > 0;
-    for (const p of room.players.values()) {
-      if (!p.finishedAll) {
-        allFinished = false;
-        break;
-      }
-    }
-
+    const allFinished = this.areAllPlayersFinished(room);
     if (allFinished) {
       this.finishMatchInternal(room, 'all_finished', nowMs);
     }
@@ -687,6 +695,73 @@ export class SingleRoomEngine {
       accepted: true,
       score: player.score,
       matchEnded: allFinished,
+      notice,
+      room: this.getPublicState()!,
+    };
+  }
+
+  finishPlayer(
+    playerId: string,
+  ):
+    | {
+        ok: true;
+        alreadyFinished: boolean;
+        matchEnded: boolean;
+        notice?: string;
+        room: PublicRoomState;
+      }
+    | (SingleRoomError & { timedOutRoom?: PublicRoomState }) {
+    if (!this.room) {
+      return { ok: false, code: 'ROOM_NOT_FOUND', message: 'Lobby not found.' };
+    }
+    const room = this.room;
+    const player = room.players.get(playerId);
+    if (!player) {
+      return { ok: false, code: 'PLAYER_NOT_FOUND', message: 'Player not in room.' };
+    }
+    if (room.phase !== 'playing') {
+      return { ok: false, code: 'NOT_PLAYING', message: 'Match is not active.' };
+    }
+
+    const nowMs = this.now();
+    if (room.endsAtMs !== null && nowMs > room.endsAtMs + 400) {
+      this.finishMatchInternal(room, 'timeout', nowMs);
+      return {
+        ok: false,
+        code: 'MATCH_TIMEOUT',
+        message: 'Time expired — match auto-submitted.',
+        timedOutRoom: this.getPublicState()!,
+      };
+    }
+
+    if (player.finishedAll) {
+      return {
+        ok: true,
+        alreadyFinished: true,
+        matchEnded: false,
+        room: this.getPublicState()!,
+      };
+    }
+
+    player.finishedAll = true;
+    player.finishedAtMs = nowMs;
+    room.lastActivityMs = nowMs;
+
+    const notice =
+      player.score >= room.deck.length
+        ? `${player.name} finished all ${room.deck.length} flags!`
+        : `${player.name} finished (${player.score}/${room.deck.length}).`;
+
+    const allFinished = this.areAllPlayersFinished(room);
+    if (allFinished) {
+      this.finishMatchInternal(room, 'all_finished', nowMs);
+    }
+
+    return {
+      ok: true,
+      alreadyFinished: false,
+      matchEnded: allFinished,
+      notice,
       room: this.getPublicState()!,
     };
   }
@@ -782,6 +857,7 @@ export class SingleRoomEngine {
     room: InternalRoomState,
     playerId: string,
     nowMs: number,
+    reason: 'left' | 'disconnected' = 'left',
   ): { terminated: boolean; notice?: string; room: PublicRoomState | null } {
     const removed = room.players.get(playerId);
     if (!removed) {
@@ -796,16 +872,23 @@ export class SingleRoomEngine {
       return { terminated: true, room: null };
     }
 
-    let notice: string | undefined;
+    const reasonLabel = reason === 'disconnected' ? 'disconnected' : 'left';
+    let notice: string;
     if (room.hostId === playerId) {
       const remaining = [...room.players.values()];
       const connectedOrdered = remaining
         .filter((p) => p.connected)
         .sort((a, b) => a.joinedAtMs - b.joinedAtMs);
-      const fallbackOrdered = remaining.sort((a, b) => a.joinedAtMs - b.joinedAtMs);
+      const fallbackOrdered = [...remaining].sort((a, b) => a.joinedAtMs - b.joinedAtMs);
       const nextHost = connectedOrdered[0] ?? fallbackOrdered[0]!;
       room.hostId = nextHost.id;
-      notice = `${nextHost.name} is now the host.`;
+      notice = `${removed.name} ${reasonLabel} · ${nextHost.name} is now the host.`;
+    } else if (reason === 'disconnected') {
+      notice = `${removed.name} disconnected.`;
+    } else if (room.phase === 'playing') {
+      notice = `${removed.name} left the match.`;
+    } else {
+      notice = `${removed.name} left the lobby.`;
     }
 
     if (room.phase === 'playing') {
@@ -826,11 +909,12 @@ export class SingleRoomEngine {
 
   leavePlayer(
     playerId: string,
+    reason: 'left' | 'disconnected' = 'left',
   ): { terminated: boolean; notice?: string; room: PublicRoomState | null } {
     if (!this.room) {
       return { terminated: true, room: null };
     }
-    return this.removePlayerInternal(this.room, playerId, this.now());
+    return this.removePlayerInternal(this.room, playerId, this.now(), reason);
   }
 
   closeRoom(
@@ -920,7 +1004,7 @@ export class SingleRoomEngine {
         player.disconnectedAtMs !== null &&
         nowMs - player.disconnectedAtMs >= this.disconnectGraceMs
       ) {
-        const outcome = this.removePlayerInternal(room, playerId, nowMs);
+        const outcome = this.removePlayerInternal(room, playerId, nowMs, 'disconnected');
         if (outcome.terminated) {
           return {
             active: false,

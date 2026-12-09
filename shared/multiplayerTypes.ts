@@ -97,6 +97,7 @@ export type ClientMessage =
       guess: string;
       viaEnter?: boolean;
     }
+  | { type: 'finish_player' }
   | { type: 'return_to_lobby' }
   | { type: 'kick_player'; targetPlayerId: string }
   | { type: 'leave_room' }
