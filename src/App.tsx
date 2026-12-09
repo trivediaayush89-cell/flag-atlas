@@ -1,14 +1,20 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
-import { Check, GripVertical } from 'lucide-react';
+import { Check, GripVertical, RefreshCw, WifiOff } from 'lucide-react';
+import { isValidRoomCode, normalizeRoomCode } from '../shared/moderation';
 import { AnswerInput } from './components/AnswerInput';
 import { FlagStage } from './components/FlagStage';
 import { GuessedSidebar } from './components/GuessedSidebar';
+import { LobbyRoom } from './components/multiplayer/LobbyRoom';
+import { MultiplayerHub } from './components/multiplayer/MultiplayerHub';
+import { MultiplayerMatch } from './components/multiplayer/MultiplayerMatch';
+import { MultiplayerResults } from './components/multiplayer/MultiplayerResults';
 import { ResultsModal } from './components/ResultsModal';
 import { StatsModal } from './components/StatsModal';
 import { TopBar } from './components/TopBar';
 import { UpcomingTray } from './components/UpcomingTray';
 import { COUNTRY_BY_CODE, QUIZ_DIFFICULTIES } from './data/countries';
 import { useFlagPreload } from './hooks/useFlagPreload';
+import { loadSavedPlayerName, useMultiplayer } from './hooks/useMultiplayer';
 import { createInitialGameState, gameReducer } from './lib/gameReducer';
 import { playCompleteChord, playCorrectChime, playHintTick } from './lib/sound';
 import {
@@ -19,19 +25,30 @@ import {
   savePrefs,
   type BestRecordsMap,
 } from './lib/storage';
-import type { GameMode, PracticeRegion, QuizDifficulty, UserPreferences } from './types/flag';
+import type { AppMode, GameMode, PracticeRegion, QuizDifficulty, UserPreferences } from './types/flag';
 
 interface PendingSessionSwitch {
-  mode: GameMode;
+  mode: AppMode;
   difficulty?: QuizDifficulty;
   region?: PracticeRegion;
   label: string;
 }
 
+function parseInviteCodeFromUrl(): string | null {
+  if (typeof window === 'undefined') return null;
+  const raw = new URLSearchParams(window.location.search).get('join');
+  if (!raw) return null;
+  const normalized = normalizeRoomCode(raw);
+  return isValidRoomCode(normalized) ? normalized : null;
+}
+
 export default function App() {
+  const [inviteCode, setInviteCode] = useState<string | null>(() => parseInviteCodeFromUrl());
+  const [appMode, setAppMode] = useState<AppMode>(() => (inviteCode ? 'multiplayer' : 'quiz'));
   const [state, dispatch] = useReducer(gameReducer, undefined, () =>
     createInitialGameState({ mode: 'quiz', difficulty: 'standard' }),
   );
+  const mp = useMultiplayer({ enabled: appMode === 'multiplayer', inviteCode });
   const [prefs, setPrefs] = useState<UserPreferences>(() => loadPrefs());
   const [bests, setBests] = useState<BestRecordsMap>(() => loadBestRecords());
   const [isNewBest, setIsNewBest] = useState(false);
@@ -49,7 +66,10 @@ export default function App() {
   const prevStatusRef = useRef(state.status);
   const themeRafRef = useRef<number | null>(null);
 
-  useFlagPreload(state.remainingCodes, state.currentIndex);
+  useFlagPreload(
+    appMode === 'multiplayer' ? [] : state.remainingCodes,
+    state.currentIndex,
+  );
 
   const focusInputToEnd = useCallback(() => {
     const el = inputRef.current;
@@ -79,21 +99,46 @@ export default function App() {
     };
   }, []);
 
-  // Auto-focus answer box on mount and fresh session starts
+  // Sync URL ?join=CODE for shareable invites without page reload
   useEffect(() => {
-    if (state.status === 'idle') {
+    const url = new URL(window.location.href);
+    const currentParam = url.searchParams.get('join');
+    if (appMode === 'multiplayer' && mp.room) {
+      if (currentParam !== mp.room.code) {
+        url.searchParams.set('join', mp.room.code);
+        window.history.replaceState(null, '', url.toString());
+      }
+    } else if (appMode !== 'multiplayer' || (!mp.room && !inviteCode)) {
+      if (currentParam !== null) {
+        url.searchParams.delete('join');
+        window.history.replaceState(null, '', url.toString());
+      }
+    }
+  }, [appMode, mp.room, inviteCode]);
+
+  // Auto-focus answer box on mount and fresh solo session starts
+  useEffect(() => {
+    if (appMode !== 'multiplayer' && state.status === 'idle') {
       requestAnimationFrame(() => focusInputToEnd());
     }
-  }, [state.status, state.mode, state.difficulty, state.region, state.customLabel, focusInputToEnd]);
+  }, [
+    appMode,
+    state.status,
+    state.mode,
+    state.difficulty,
+    state.region,
+    state.customLabel,
+    focusInputToEnd,
+  ]);
 
-  // 1-second timer tick while playing
+  // 1-second timer tick while playing solo
   useEffect(() => {
-    if (state.status !== 'playing') return;
+    if (appMode === 'multiplayer' || state.status !== 'playing') return;
     const id = window.setInterval(() => {
       dispatch({ type: 'TICK' });
     }, 1000);
     return () => window.clearInterval(id);
-  }, [state.status]);
+  }, [appMode, state.status]);
 
   // Sound + fleeting toast on correct guess
   useEffect(() => {
@@ -163,8 +208,22 @@ export default function App() {
     requestAnimationFrame(() => focusInputToEnd());
   }, [focusInputToEnd]);
 
-  // Global keyboard shortcuts: Left/Right flag cycling, Alt hint, Space resume, Escape modals
+  // Global keyboard shortcuts (solo Quiz / Practice): Left/Right flag cycling, Alt hint, Space resume, Escape modals
   useEffect(() => {
+    if (appMode === 'multiplayer') {
+      const handleMpEscape = (e: KeyboardEvent) => {
+        if (e.key === 'Escape') {
+          if (pendingSwitch) {
+            setPendingSwitch(null);
+          } else if (showStats) {
+            setShowStats(false);
+          }
+        }
+      };
+      window.addEventListener('keydown', handleMpEscape);
+      return () => window.removeEventListener('keydown', handleMpEscape);
+    }
+
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (pendingSwitch) {
@@ -264,6 +323,7 @@ export default function App() {
       window.removeEventListener('blur', handleBlur);
     };
   }, [
+    appMode,
     state.status,
     state.mode,
     state.difficulty,
@@ -278,7 +338,7 @@ export default function App() {
 
   const applySessionSwitch = useCallback(
     (next: {
-      mode: GameMode;
+      mode: AppMode;
       difficulty?: QuizDifficulty;
       region?: PracticeRegion;
       customCodes?: string[];
@@ -289,9 +349,24 @@ export default function App() {
       setShowHintNotice(false);
       setIsNewBest(false);
       setPendingSwitch(null);
+
+      if (appMode === 'multiplayer' && next.mode !== 'multiplayer') {
+        setInviteCode(null);
+        if (mp.room) {
+          mp.leaveRoom();
+        }
+      }
+
+      if (next.mode === 'multiplayer') {
+        setAppMode('multiplayer');
+        return;
+      }
+
+      const soloMode: GameMode = next.mode;
+      setAppMode(soloMode);
       dispatch({
         type: 'START_SESSION',
-        mode: next.mode,
+        mode: soloMode,
         difficulty: next.difficulty,
         region: next.region,
         customCodes: next.customCodes,
@@ -299,31 +374,49 @@ export default function App() {
       });
       requestAnimationFrame(() => focusInputToEnd());
     },
-    [focusInputToEnd],
+    [appMode, mp, focusInputToEnd],
   );
 
   const requestSessionSwitch = (next: PendingSessionSwitch) => {
-    const hasProgress =
-      state.guessed.length > 0 && (state.status === 'playing' || state.status === 'paused');
-    if (hasProgress) {
+    const hasSoloProgress =
+      appMode !== 'multiplayer' &&
+      state.guessed.length > 0 &&
+      (state.status === 'playing' || state.status === 'paused');
+    const hasActiveMpRoom = appMode === 'multiplayer' && mp.room !== null;
+
+    if (hasSoloProgress || hasActiveMpRoom) {
       setPendingSwitch(next);
     } else {
       applySessionSwitch(next);
     }
   };
 
-  const handleSelectMode = (nextMode: GameMode) => {
-    if (nextMode === state.mode) return;
+  const handleSelectMode = (nextMode: AppMode) => {
+    if (nextMode === appMode) return;
     requestSessionSwitch({
       mode: nextMode,
       difficulty: state.difficulty,
       region: state.region,
-      label: nextMode === 'quiz' ? 'Switch to Quiz mode' : 'Switch to Practice mode',
+      label:
+        nextMode === 'multiplayer'
+          ? 'Switch to Multiplayer'
+          : nextMode === 'quiz'
+            ? 'Switch to Quiz mode'
+            : 'Switch to Practice mode',
     });
   };
 
+  const handleLeaveOrCloseMp = (action: 'leave' | 'close') => {
+    setInviteCode(null);
+    if (action === 'close') {
+      mp.closeRoom();
+    } else {
+      mp.leaveRoom();
+    }
+  };
+
   const handleSelectDifficulty = (nextDifficulty: QuizDifficulty) => {
-    if (nextDifficulty === state.difficulty && state.mode === 'quiz') return;
+    if (nextDifficulty === state.difficulty && appMode === 'quiz') return;
     requestSessionSwitch({
       mode: 'quiz',
       difficulty: nextDifficulty,
@@ -332,7 +425,7 @@ export default function App() {
   };
 
   const handleSelectRegion = (nextRegion: PracticeRegion) => {
-    if (nextRegion === state.region && state.mode === 'practice' && !state.customLabel) return;
+    if (nextRegion === state.region && appMode === 'practice' && !state.customLabel) return;
     requestSessionSwitch({
       mode: 'practice',
       region: nextRegion,
@@ -424,10 +517,35 @@ export default function App() {
   const activeCountry = activeCode ? COUNTRY_BY_CODE[activeCode] : undefined;
   const activeHintLevel = activeCode ? (state.hintLevels[activeCode] ?? 0) : 0;
 
+  const mpReconnectBanner =
+    mp.connectionState !== 'open' ? (
+      <div
+        role="status"
+        className="flex shrink-0 items-center justify-center gap-2 border-b border-[var(--danger)]/25 bg-[var(--danger-soft)] px-3 py-1.5 text-xs font-medium text-[var(--danger)]"
+      >
+        <WifiOff className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        <span>
+          {mp.connectionState === 'connecting'
+            ? 'Reconnecting to multiplayer server...'
+            : 'Disconnected from multiplayer server.'}
+        </span>
+        {mp.connectionState !== 'connecting' && (
+          <button
+            type="button"
+            onClick={mp.retryConnection}
+            className="inline-flex items-center gap-1 rounded-md bg-[var(--bg-surface)] px-2 py-0.5 text-[11px] font-semibold text-[var(--text-primary)] shadow-xs"
+          >
+            <RefreshCw className="h-3 w-3" aria-hidden="true" />
+            <span>Retry</span>
+          </button>
+        )}
+      </div>
+    ) : null;
+
   return (
     <div className="flex h-dvh flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
       <TopBar
-        mode={state.mode}
+        mode={appMode}
         difficulty={state.difficulty}
         region={state.region}
         customLabel={state.customLabel}
@@ -437,12 +555,18 @@ export default function App() {
         guessedCount={state.guessed.length}
         theme={prefs.theme}
         soundEnabled={prefs.soundEnabled}
+        mpRoomCode={mp.room?.code ?? null}
+        mpPhase={mp.room?.phase ?? null}
+        mpPlayerCount={mp.room?.players.length ?? 0}
+        mpMaxPlayers={mp.room?.settings.maxPlayers ?? 0}
+        mpRemainingSec={mp.remainingSec}
         onSelectMode={handleSelectMode}
         onSelectDifficulty={handleSelectDifficulty}
         onSelectRegion={handleSelectRegion}
         onTogglePause={handleTogglePause}
         onFinishSession={() => dispatch({ type: 'GIVE_UP' })}
         onRestartSession={handleRestartSession}
+        onLeaveMultiplayer={() => handleLeaveOrCloseMp('leave')}
         onOpenStats={() => setShowStats(true)}
         onToggleSound={() =>
           setPrefs((prev) => ({ ...prev, soundEnabled: !prev.soundEnabled }))
@@ -450,7 +574,61 @@ export default function App() {
         onToggleTheme={handleToggleTheme}
       />
 
-      <div className="flex min-h-0 flex-1 overflow-hidden">
+      {appMode === 'multiplayer' ? (
+        !mp.room || !mp.playerId ? (
+          <MultiplayerHub
+            initialName={loadSavedPlayerName()}
+            initialJoinCode={inviteCode}
+            connectionState={mp.connectionState}
+            error={mp.error}
+            closedBanner={mp.closedBanner}
+            onRetryConnection={mp.retryConnection}
+            onClearError={mp.clearError}
+            onClearClosedBanner={mp.clearClosedBanner}
+            onCreateRoom={mp.createRoom}
+            onJoinRoom={mp.joinRoom}
+          />
+        ) : mp.room.phase === 'lobby' ? (
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            {mpReconnectBanner}
+            <LobbyRoom
+              room={mp.room}
+              playerId={mp.playerId}
+              error={mp.error}
+              notice={mp.notice}
+              onClearError={mp.clearError}
+              onUpdateSettings={mp.updateSettings}
+              onStartMatch={mp.startMatch}
+              onKickPlayer={mp.kickPlayer}
+              onLeaveRoom={() => handleLeaveOrCloseMp('leave')}
+              onCloseRoom={() => handleLeaveOrCloseMp('close')}
+            />
+          </div>
+        ) : mp.room.phase === 'playing' ? (
+          <MultiplayerMatch
+            room={mp.room}
+            playerId={mp.playerId}
+            serverGuessedCodes={mp.serverGuessedCodes}
+            soundEnabled={prefs.soundEnabled}
+            connectionState={mp.connectionState}
+            onRetryConnection={mp.retryConnection}
+            onSubmitGuess={mp.submitGuess}
+          />
+        ) : (
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            {mpReconnectBanner}
+            <MultiplayerResults
+              room={mp.room}
+              playerId={mp.playerId}
+              serverGuessedCodes={mp.serverGuessedCodes}
+              onReturnToLobby={mp.returnToLobby}
+              onLeaveRoom={() => handleLeaveOrCloseMp('leave')}
+              onCloseRoom={() => handleLeaveOrCloseMp('close')}
+            />
+          </div>
+        )
+      ) : (
+        <div className="flex min-h-0 flex-1 overflow-hidden">
         <GuessedSidebar
           guessed={state.guessed}
           totalCount={state.totalCount}
@@ -612,7 +790,8 @@ export default function App() {
               )}
           </div>
         </main>
-      </div>
+        </div>
+      )}
 
       {/* Screen-reader live region */}
       <div className="sr-only" aria-live="polite" aria-atomic="true">
@@ -636,26 +815,29 @@ export default function App() {
               {pendingSwitch.label}?
             </h2>
             <p className="mt-1.5 text-xs leading-relaxed text-[var(--text-muted)]">
-              You have guessed {state.guessed.length} of {state.totalCount} flags in this active
-              session. Starting a new run will reset current progress.
+              {appMode === 'multiplayer' && mp.room
+                ? `You are currently inside multiplayer lobby ${mp.room.code}. Leaving will disconnect you from this room.`
+                : `You have guessed ${state.guessed.length} of ${state.totalCount} flags in this active session. Starting a new run will reset current progress.`}
             </p>
             <div className="mt-4 flex items-center justify-end gap-2">
               <button
                 type="button"
                 onClick={() => {
                   setPendingSwitch(null);
-                  requestAnimationFrame(() => focusInputToEnd());
+                  if (appMode !== 'multiplayer') {
+                    requestAnimationFrame(() => focusInputToEnd());
+                  }
                 }}
                 className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)]"
               >
-                Keep Playing
+                {appMode === 'multiplayer' ? 'Stay in Room' : 'Keep Playing'}
               </button>
               <button
                 type="button"
                 onClick={() => applySessionSwitch(pendingSwitch)}
                 className="rounded-lg bg-[var(--danger)] px-3.5 py-1.5 text-xs font-semibold text-white hover:opacity-90"
               >
-                Discard &amp; Switch
+                {appMode === 'multiplayer' ? 'Leave & Switch' : 'Discard & Switch'}
               </button>
             </div>
           </div>

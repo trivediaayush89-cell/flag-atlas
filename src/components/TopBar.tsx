@@ -11,6 +11,7 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
+import type { RoomPhase } from '../../shared/multiplayerTypes';
 import {
   DIFFICULTY_ORDER,
   PRACTICE_REGIONS,
@@ -18,10 +19,10 @@ import {
   getRegionCounts,
 } from '../data/countries';
 import { formatClock } from '../lib/format';
-import type { GameMode, GameStatus, PracticeRegion, QuizDifficulty } from '../types/flag';
+import type { AppMode, GameStatus, PracticeRegion, QuizDifficulty } from '../types/flag';
 
 interface TopBarProps {
-  mode: GameMode;
+  mode: AppMode;
   difficulty: QuizDifficulty;
   region: PracticeRegion;
   customLabel: string | null;
@@ -31,12 +32,18 @@ interface TopBarProps {
   guessedCount: number;
   theme: 'light' | 'dark';
   soundEnabled: boolean;
-  onSelectMode: (nextMode: GameMode) => void;
+  mpRoomCode?: string | null;
+  mpPhase?: RoomPhase | null;
+  mpPlayerCount?: number;
+  mpMaxPlayers?: number;
+  mpRemainingSec?: number;
+  onSelectMode: (nextMode: AppMode) => void;
   onSelectDifficulty: (nextDifficulty: QuizDifficulty) => void;
   onSelectRegion: (nextRegion: PracticeRegion) => void;
   onTogglePause: () => void;
   onFinishSession: () => void;
   onRestartSession: () => void;
+  onLeaveMultiplayer?: () => void;
   onOpenStats: () => void;
   onToggleSound: () => void;
   onToggleTheme: () => void;
@@ -55,17 +62,24 @@ export function TopBar({
   guessedCount,
   theme,
   soundEnabled,
+  mpRoomCode,
+  mpPhase,
+  mpPlayerCount = 0,
+  mpMaxPlayers = 0,
+  mpRemainingSec = 0,
   onSelectMode,
   onSelectDifficulty,
   onSelectRegion,
   onTogglePause,
   onFinishSession,
   onRestartSession,
+  onLeaveMultiplayer,
   onOpenStats,
   onToggleSound,
   onToggleTheme,
 }: TopBarProps) {
   const [confirmFinish, setConfirmFinish] = useState(false);
+  const [confirmLeaveMp, setConfirmLeaveMp] = useState(false);
 
   useEffect(() => {
     if (!confirmFinish) return;
@@ -74,8 +88,15 @@ export function TopBar({
   }, [confirmFinish]);
 
   useEffect(() => {
+    if (!confirmLeaveMp) return;
+    const id = window.setTimeout(() => setConfirmLeaveMp(false), 3200);
+    return () => window.clearTimeout(id);
+  }, [confirmLeaveMp]);
+
+  useEffect(() => {
     setConfirmFinish(false);
-  }, [mode, status]);
+    setConfirmLeaveMp(false);
+  }, [mode, status, mpPhase]);
 
   const isRunningOrPaused = status === 'playing' || status === 'paused';
   const isEnded = status === 'completed' || status === 'timeout' || status === 'gave_up';
@@ -84,6 +105,13 @@ export function TopBar({
     mode === 'quiz' && remainingSec <= 60
       ? 'bg-[var(--danger-soft)] text-[var(--danger)]'
       : mode === 'quiz' && remainingSec <= 180
+        ? 'bg-[var(--hint-soft)] text-[var(--hint)]'
+        : 'bg-[var(--bg-mat)] text-[var(--text-primary)]';
+
+  const mpTimerTone =
+    mpRemainingSec <= 20
+      ? 'bg-[var(--danger-soft)] text-[var(--danger)]'
+      : mpRemainingSec <= 60
         ? 'bg-[var(--hint-soft)] text-[var(--hint)]'
         : 'bg-[var(--bg-mat)] text-[var(--text-primary)]';
 
@@ -142,6 +170,19 @@ export function TopBar({
             >
               Practice
             </button>
+            <button
+              type="button"
+              onClick={() => onSelectMode('multiplayer')}
+              aria-pressed={mode === 'multiplayer'}
+              className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
+                mode === 'multiplayer'
+                  ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
+                  : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              <span className="sm:hidden">Multi</span>
+              <span className="hidden sm:inline">Multiplayer</span>
+            </button>
           </div>
         </div>
 
@@ -187,8 +228,55 @@ export function TopBar({
         </div>
 
         {/* Center Contextual Mode Controls */}
-        <div className="flex w-full flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-2 md:order-2 md:w-auto md:flex-1 md:justify-center md:border-t-0 md:pt-0">
-          {mode === 'quiz' ? (
+        {(mode !== 'multiplayer' || Boolean(mpRoomCode)) && (
+          <div className="flex w-full flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-2 md:order-2 md:w-auto md:flex-1 md:justify-center md:border-t-0 md:pt-0">
+            {mode === 'multiplayer' ? (
+              <div className="flex w-full items-center justify-between gap-2 md:w-auto md:justify-center">
+                <div className="flex items-center gap-2">
+                  <span className="font-mono-tabular inline-flex h-8 items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 text-xs font-bold tracking-[0.12em] text-[var(--text-primary)]">
+                    {mpRoomCode}
+                  </span>
+                  {mpPhase !== 'playing' && (
+                    <span className="font-mono-tabular rounded-lg bg-[var(--bg-mat)] px-2.5 py-1 text-xs font-medium text-[var(--text-muted)]">
+                      {mpPlayerCount}/{mpMaxPlayers} players
+                    </span>
+                  )}
+                </div>
+
+                {mpPhase === 'playing' && (
+                  <div className="flex items-center gap-1.5">
+                    <div
+                      className={`font-mono-tabular inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-sm font-semibold transition-colors ${mpTimerTone}`}
+                      aria-label={`Match time remaining ${formatClock(mpRemainingSec)}`}
+                    >
+                      <Clock className="h-3.5 w-3.5 opacity-80" aria-hidden="true" />
+                      <span>{formatClock(mpRemainingSec)}</span>
+                    </div>
+
+                    {onLeaveMultiplayer && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (confirmLeaveMp) {
+                            setConfirmLeaveMp(false);
+                            onLeaveMultiplayer();
+                          } else {
+                            setConfirmLeaveMp(true);
+                          }
+                        }}
+                        className={`inline-flex h-8 items-center rounded-lg px-2.5 text-xs font-semibold transition-colors ${
+                          confirmLeaveMp
+                            ? 'bg-[var(--danger)] text-white'
+                            : 'border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-muted)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        {confirmLeaveMp ? 'Confirm Leave?' : 'Leave'}
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            ) : mode === 'quiz' ? (
             <>
               {/* Mobile difficulty select */}
               <select
@@ -359,6 +447,7 @@ export function TopBar({
             </>
           )}
         </div>
+        )}
       </div>
     </header>
   );

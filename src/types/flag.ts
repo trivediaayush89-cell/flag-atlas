@@ -10,6 +10,8 @@ export type PracticeRegion = 'Globe' | Continent;
 
 export type GameMode = 'quiz' | 'practice';
 
+export type AppMode = GameMode | 'multiplayer';
+
 export type QuizDifficulty = 'relaxed' | 'standard' | 'challenge' | 'speedrun';
 
 export interface QuizDifficultyConfig {

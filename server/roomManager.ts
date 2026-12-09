@@ -1,0 +1,876 @@
+import crypto from 'node:crypto';
+import { CONTINENTS, COUNTRIES, COUNTRY_BY_CODE } from '../src/data/countries';
+import { shuffleCodes } from '../src/lib/gameReducer';
+import { matchCountryAnswer } from '../src/lib/matching';
+import type { Continent } from '../src/types/flag';
+import { isBlockedRoomCode, isValidRoomCode, normalizeRoomCode, validatePlayerName } from '../shared/moderation';
+import {
+  DEFAULT_SIZE_PRESET,
+  DEFAULT_TIMER_SEC,
+  LOBBY_SIZE_PRESETS,
+  MAX_TIMER_SEC,
+  MIN_TIMER_SEC,
+  type LeaderboardEntry,
+  type LobbySizePreset,
+  type PublicPlayer,
+  type PublicRoomState,
+  type RoomPhase,
+  type RoomSettings,
+} from '../shared/multiplayerTypes';
+
+interface InternalPlayer {
+  id: string;
+  reconnectToken: string;
+  name: string;
+  connected: boolean;
+  disconnectedAtMs: number | null;
+  guessedCodes: string[];
+  score: number;
+  finishedAll: boolean;
+  finishedAtMs: number | null;
+  lastCorrectAtMs: number | null;
+  joinedAtMs: number;
+}
+
+interface InternalRoom {
+  code: string;
+  phase: RoomPhase;
+  hostId: string;
+  settings: RoomSettings;
+  players: Map<string, InternalPlayer>;
+  deck: string[];
+  deckSet: Set<string>;
+  startedAtMs: number | null;
+  endsAtMs: number | null;
+  endReason: 'timeout' | 'all_finished' | null;
+  leaderboard: LeaderboardEntry[];
+  lastActivityMs: number;
+}
+
+export interface RoomManagerOptions {
+  now?: () => number;
+  codeGenerator?: () => string;
+  shuffle?: (codes: string[]) => string[];
+  idGenerator?: () => string;
+  disconnectGraceMs?: number;
+  idleTtlMs?: number;
+}
+
+export interface CreateRoomInput {
+  playerName: string;
+  sizePreset?: LobbySizePreset;
+  regions?: Continent[];
+  durationSec?: number;
+}
+
+export interface SettingsPatch {
+  sizePreset?: LobbySizePreset;
+  regions?: Continent[];
+  durationSec?: number;
+}
+
+export type ManagerError = { ok: false; code: string; message: string };
+
+export interface SweepResult {
+  timedOutRooms: PublicRoomState[];
+  updatedRooms: Array<{ room: PublicRoomState; notice?: string }>;
+  terminatedCodes: string[];
+  expiredRooms: Array<{ code: string; playerIds: string[] }>;
+}
+
+const CODE_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+const VALID_CONTINENT_SET = new Set<string>(CONTINENTS);
+
+function randomRoomCode(): string {
+  let code = '';
+  for (let i = 0; i < 4; i += 1) {
+    code += CODE_ALPHABET.charAt(crypto.randomInt(0, CODE_ALPHABET.length));
+  }
+  return code;
+}
+
+function getCodesForContinents(regions: readonly Continent[]): string[] {
+  const regionSet = new Set<Continent>(regions);
+  return COUNTRIES.filter((c) => regionSet.has(c.continent)).map((c) => c.code);
+}
+
+function normalizeRegions(regions: readonly Continent[] | undefined): Continent[] | null {
+  if (!regions || regions.length === 0) return null;
+  const valid = new Set<Continent>();
+  for (const r of regions) {
+    if (VALID_CONTINENT_SET.has(r)) {
+      valid.add(r);
+    }
+  }
+  if (valid.size === 0) return null;
+  return CONTINENTS.filter((c) => valid.has(c));
+}
+
+function clampDurationSec(raw: number | undefined, fallback: number): number | null {
+  if (raw === undefined) return fallback;
+  if (!Number.isFinite(raw)) return null;
+  const rounded = Math.round(raw);
+  return Math.max(MIN_TIMER_SEC, Math.min(MAX_TIMER_SEC, rounded));
+}
+
+export class RoomManager {
+  private readonly activeRooms = new Map<string, InternalRoom>();
+  private readonly now: () => number;
+  private readonly codeGenerator: () => string;
+  private readonly shuffle: (codes: string[]) => string[];
+  private readonly idGenerator: () => string;
+  private readonly disconnectGraceMs: number;
+  private readonly idleTtlMs: number;
+
+  constructor(options: RoomManagerOptions = {}) {
+    this.now = options.now ?? (() => Date.now());
+    this.codeGenerator = options.codeGenerator ?? randomRoomCode;
+    this.shuffle = options.shuffle ?? ((codes) => shuffleCodes(codes));
+    this.idGenerator = options.idGenerator ?? (() => crypto.randomUUID());
+    this.disconnectGraceMs = options.disconnectGraceMs ?? 15_000;
+    this.idleTtlMs = options.idleTtlMs ?? 2 * 60 * 60 * 1000;
+  }
+
+  getActiveRoomCount(): number {
+    return this.activeRooms.size;
+  }
+
+  isCodeActive(rawCode: string): boolean {
+    const code = normalizeRoomCode(rawCode);
+    return this.activeRooms.has(code);
+  }
+
+  getRoomSnapshot(rawCode: string): PublicRoomState | null {
+    const code = normalizeRoomCode(rawCode);
+    const room = this.activeRooms.get(code);
+    return room ? this.toPublicRoomState(room) : null;
+  }
+
+  private allocateCode(): string {
+    for (let attempt = 0; attempt < 1000; attempt += 1) {
+      const candidate = this.codeGenerator().toUpperCase();
+      if (
+        isValidRoomCode(candidate) &&
+        !this.activeRooms.has(candidate) &&
+        !isBlockedRoomCode(candidate)
+      ) {
+        return candidate;
+      }
+    }
+
+    // Fallback deterministic scan across 4-letter space
+    for (let i = 0; i < 456_976; i += 1) {
+      const a = CODE_ALPHABET.charAt(Math.floor(i / 17_576) % 26);
+      const b = CODE_ALPHABET.charAt(Math.floor(i / 676) % 26);
+      const c = CODE_ALPHABET.charAt(Math.floor(i / 26) % 26);
+      const d = CODE_ALPHABET.charAt(i % 26);
+      const candidate = `${a}${b}${c}${d}`;
+      if (!this.activeRooms.has(candidate) && !isBlockedRoomCode(candidate)) {
+        return candidate;
+      }
+    }
+
+    throw new Error('Exhausted all 4-letter room codes');
+  }
+
+  private toPublicPlayer(player: InternalPlayer, hostId: string): PublicPlayer {
+    return {
+      id: player.id,
+      name: player.name,
+      isHost: player.id === hostId,
+      connected: player.connected,
+      score: player.score,
+      finishedAll: player.finishedAll,
+      finishedAtMs: player.finishedAtMs,
+      lastCorrectAtMs: player.lastCorrectAtMs,
+      joinedAtMs: player.joinedAtMs,
+    };
+  }
+
+  private toPublicRoomState(room: InternalRoom): PublicRoomState {
+    return {
+      code: room.code,
+      phase: room.phase,
+      hostId: room.hostId,
+      settings: {
+        ...room.settings,
+        regions: [...room.settings.regions],
+      },
+      players: [...room.players.values()].map((p) => this.toPublicPlayer(p, room.hostId)),
+      deck: room.phase === 'lobby' ? [] : [...room.deck],
+      startedAtMs: room.startedAtMs,
+      endsAtMs: room.endsAtMs,
+      endReason: room.endReason,
+      leaderboard: [...room.leaderboard],
+    };
+  }
+
+  private buildLeaderboard(room: InternalRoom, finishedAtWallMs: number): LeaderboardEntry[] {
+    const total = room.deck.length;
+    const startedAt = room.startedAtMs ?? finishedAtWallMs;
+    const sorted = [...room.players.values()].sort((a, b) => {
+      if (b.score !== a.score) return b.score - a.score;
+      const timeA = a.finishedAtMs ?? a.lastCorrectAtMs ?? Number.MAX_SAFE_INTEGER;
+      const timeB = b.finishedAtMs ?? b.lastCorrectAtMs ?? Number.MAX_SAFE_INTEGER;
+      if (timeA !== timeB) return timeA - timeB;
+      return a.joinedAtMs - b.joinedAtMs;
+    });
+
+    return sorted.map((player, idx) => {
+      const fallbackEndMs =
+        room.endsAtMs !== null ? Math.min(room.endsAtMs, finishedAtWallMs) : finishedAtWallMs;
+      const refTimeMs =
+        player.finishedAtMs ??
+        player.lastCorrectAtMs ??
+        fallbackEndMs;
+      const rawElapsed = Math.max(0, Math.round((refTimeMs - startedAt) / 1000));
+      const elapsedSec = Math.min(room.settings.durationSec, rawElapsed);
+      const accuracyPct = total > 0 ? Math.round((player.score / total) * 100) : 0;
+
+      return {
+        ...this.toPublicPlayer(player, room.hostId),
+        rank: idx + 1,
+        accuracyPct,
+        elapsedSec,
+      };
+    });
+  }
+
+  private finishMatchInternal(
+    room: InternalRoom,
+    reason: 'timeout' | 'all_finished',
+    nowMs: number,
+  ): void {
+    if (room.phase === 'finished') return;
+    room.phase = 'finished';
+    room.endReason = reason;
+    room.lastActivityMs = nowMs;
+    room.leaderboard = this.buildLeaderboard(room, nowMs);
+  }
+
+  createRoom(
+    input: CreateRoomInput,
+  ): { ok: true; playerId: string; reconnectToken: string; room: PublicRoomState } | ManagerError {
+    const nameResult = validatePlayerName(input.playerName);
+    if (!nameResult.ok) {
+      return { ok: false, code: 'INVALID_NAME', message: nameResult.error };
+    }
+
+    const sizePreset =
+      input.sizePreset && input.sizePreset in LOBBY_SIZE_PRESETS
+        ? input.sizePreset
+        : DEFAULT_SIZE_PRESET;
+    const regions = normalizeRegions(input.regions) ?? [...CONTINENTS];
+    const durationSec = clampDurationSec(input.durationSec, DEFAULT_TIMER_SEC);
+    if (durationSec === null) {
+      return { ok: false, code: 'INVALID_TIMER', message: 'Invalid timer duration.' };
+    }
+
+    const nowMs = this.now();
+    const code = this.allocateCode();
+    const playerId = this.idGenerator();
+    const reconnectToken = this.idGenerator();
+    const totalFlags = getCodesForContinents(regions).length;
+
+    const host: InternalPlayer = {
+      id: playerId,
+      reconnectToken,
+      name: nameResult.name,
+      connected: true,
+      disconnectedAtMs: null,
+      guessedCodes: [],
+      score: 0,
+      finishedAll: false,
+      finishedAtMs: null,
+      lastCorrectAtMs: null,
+      joinedAtMs: nowMs,
+    };
+
+    const room: InternalRoom = {
+      code,
+      phase: 'lobby',
+      hostId: playerId,
+      settings: {
+        sizePreset,
+        maxPlayers: LOBBY_SIZE_PRESETS[sizePreset].maxPlayers,
+        regions,
+        durationSec,
+        totalFlags,
+      },
+      players: new Map([[playerId, host]]),
+      deck: [],
+      deckSet: new Set(),
+      startedAtMs: null,
+      endsAtMs: null,
+      endReason: null,
+      leaderboard: [],
+      lastActivityMs: nowMs,
+    };
+
+    this.activeRooms.set(code, room);
+
+    return {
+      ok: true,
+      playerId,
+      reconnectToken,
+      room: this.toPublicRoomState(room),
+    };
+  }
+
+  joinRoom(
+    rawCode: string,
+    rawPlayerName: string,
+  ): { ok: true; playerId: string; reconnectToken: string; room: PublicRoomState } | ManagerError {
+    const code = normalizeRoomCode(rawCode);
+    if (!isValidRoomCode(code)) {
+      return { ok: false, code: 'INVALID_CODE', message: 'Enter a 4-letter lobby code.' };
+    }
+
+    const room = this.activeRooms.get(code);
+    if (!room) {
+      return {
+        ok: false,
+        code: 'ROOM_NOT_FOUND',
+        message: `Lobby ${code} was not found or has ended.`,
+      };
+    }
+
+    if (room.phase !== 'lobby') {
+      return {
+        ok: false,
+        code: 'MATCH_ALREADY_STARTED',
+        message: `Lobby ${code} is already in progress.`,
+      };
+    }
+
+    if (room.players.size >= room.settings.maxPlayers) {
+      return {
+        ok: false,
+        code: 'ROOM_FULL',
+        message: `Lobby ${code} is full (${room.players.size}/${room.settings.maxPlayers} players).`,
+      };
+    }
+
+    const nameResult = validatePlayerName(rawPlayerName);
+    if (!nameResult.ok) {
+      return { ok: false, code: 'INVALID_NAME', message: nameResult.error };
+    }
+
+    const lower = nameResult.name.toLowerCase();
+    for (const existing of room.players.values()) {
+      if (existing.name.toLowerCase() === lower) {
+        return {
+          ok: false,
+          code: 'DUPLICATE_NAME',
+          message: 'That name is already taken in this lobby.',
+        };
+      }
+    }
+
+    const nowMs = this.now();
+    const playerId = this.idGenerator();
+    const reconnectToken = this.idGenerator();
+
+    room.players.set(playerId, {
+      id: playerId,
+      reconnectToken,
+      name: nameResult.name,
+      connected: true,
+      disconnectedAtMs: null,
+      guessedCodes: [],
+      score: 0,
+      finishedAll: false,
+      finishedAtMs: null,
+      lastCorrectAtMs: null,
+      joinedAtMs: nowMs,
+    });
+    room.lastActivityMs = nowMs;
+
+    return {
+      ok: true,
+      playerId,
+      reconnectToken,
+      room: this.toPublicRoomState(room),
+    };
+  }
+
+  reconnectPlayer(
+    rawCode: string,
+    playerId: string,
+    reconnectToken: string,
+  ): { ok: true; room: PublicRoomState; guessedCodes: string[] } | ManagerError {
+    const code = normalizeRoomCode(rawCode);
+    const room = this.activeRooms.get(code);
+    if (!room) {
+      return { ok: false, code: 'ROOM_NOT_FOUND', message: `Lobby ${code} has ended.` };
+    }
+
+    const player = room.players.get(playerId);
+    if (!player || player.reconnectToken !== reconnectToken) {
+      return { ok: false, code: 'INVALID_SESSION', message: 'Session expired.' };
+    }
+
+    player.connected = true;
+    player.disconnectedAtMs = null;
+    room.lastActivityMs = this.now();
+
+    return {
+      ok: true,
+      room: this.toPublicRoomState(room),
+      guessedCodes: [...player.guessedCodes],
+    };
+  }
+
+  updateSettings(
+    rawCode: string,
+    requesterId: string,
+    patch: SettingsPatch,
+  ): { ok: true; room: PublicRoomState } | ManagerError {
+    const code = normalizeRoomCode(rawCode);
+    const room = this.activeRooms.get(code);
+    if (!room) {
+      return { ok: false, code: 'ROOM_NOT_FOUND', message: 'Lobby not found.' };
+    }
+    if (room.hostId !== requesterId) {
+      return {
+        ok: false,
+        code: 'HOST_ONLY',
+        message: 'Only the host can change lobby settings.',
+      };
+    }
+    if (room.phase !== 'lobby') {
+      return {
+        ok: false,
+        code: 'MATCH_IN_PROGRESS',
+        message: 'Settings cannot be changed after the match starts.',
+      };
+    }
+
+    let nextSizePreset = room.settings.sizePreset;
+    let nextMaxPlayers = room.settings.maxPlayers;
+    if (patch.sizePreset !== undefined) {
+      if (!(patch.sizePreset in LOBBY_SIZE_PRESETS)) {
+        return { ok: false, code: 'INVALID_SIZE', message: 'Invalid lobby size.' };
+      }
+      const preset = LOBBY_SIZE_PRESETS[patch.sizePreset];
+      if (preset.maxPlayers < room.players.size) {
+        return {
+          ok: false,
+          code: 'SIZE_TOO_SMALL',
+          message: `Cannot shrink lobby below current ${room.players.size} players.`,
+        };
+      }
+      nextSizePreset = preset.id;
+      nextMaxPlayers = preset.maxPlayers;
+    }
+
+    let nextRegions = room.settings.regions;
+    if (patch.regions !== undefined) {
+      const normalized = normalizeRegions(patch.regions);
+      if (!normalized) {
+        return {
+          ok: false,
+          code: 'EMPTY_REGIONS',
+          message: 'Select at least one continent.',
+        };
+      }
+      nextRegions = normalized;
+    }
+
+    const nextDuration = clampDurationSec(patch.durationSec, room.settings.durationSec);
+    if (nextDuration === null) {
+      return { ok: false, code: 'INVALID_TIMER', message: 'Invalid timer duration.' };
+    }
+
+    const totalFlags = getCodesForContinents(nextRegions).length;
+    room.settings = {
+      sizePreset: nextSizePreset,
+      maxPlayers: nextMaxPlayers,
+      regions: nextRegions,
+      durationSec: nextDuration,
+      totalFlags,
+    };
+    room.lastActivityMs = this.now();
+
+    return { ok: true, room: this.toPublicRoomState(room) };
+  }
+
+  startMatch(
+    rawCode: string,
+    requesterId: string,
+  ): { ok: true; room: PublicRoomState } | ManagerError {
+    const code = normalizeRoomCode(rawCode);
+    const room = this.activeRooms.get(code);
+    if (!room) {
+      return { ok: false, code: 'ROOM_NOT_FOUND', message: 'Lobby not found.' };
+    }
+    if (room.hostId !== requesterId) {
+      return { ok: false, code: 'HOST_ONLY', message: 'Only the host can start the match.' };
+    }
+    if (room.phase !== 'lobby') {
+      return { ok: false, code: 'ALREADY_STARTED', message: 'Match already started.' };
+    }
+
+    const regionCodes = getCodesForContinents(room.settings.regions);
+    if (regionCodes.length === 0) {
+      return { ok: false, code: 'EMPTY_REGIONS', message: 'Select at least one continent.' };
+    }
+
+    const nowMs = this.now();
+    const deck = this.shuffle(regionCodes);
+    room.deck = deck;
+    room.deckSet = new Set(deck);
+    room.settings.totalFlags = deck.length;
+    room.phase = 'playing';
+    room.startedAtMs = nowMs;
+    room.endsAtMs = nowMs + room.settings.durationSec * 1000;
+    room.endReason = null;
+    room.leaderboard = [];
+    room.lastActivityMs = nowMs;
+
+    for (const player of room.players.values()) {
+      player.guessedCodes = [];
+      player.score = 0;
+      player.finishedAll = false;
+      player.finishedAtMs = null;
+      player.lastCorrectAtMs = null;
+    }
+
+    return { ok: true, room: this.toPublicRoomState(room) };
+  }
+
+  submitGuess(
+    rawCode: string,
+    playerId: string,
+    countryCode: string,
+    rawGuess: string,
+    viaEnter = false,
+  ):
+    | {
+        ok: true;
+        accepted: boolean;
+        score: number;
+        matchEnded: boolean;
+        room: PublicRoomState;
+      }
+    | (ManagerError & { timedOutRoom?: PublicRoomState }) {
+    const code = normalizeRoomCode(rawCode);
+    const room = this.activeRooms.get(code);
+    if (!room) {
+      return { ok: false, code: 'ROOM_NOT_FOUND', message: 'Lobby not found.' };
+    }
+    const player = room.players.get(playerId);
+    if (!player) {
+      return { ok: false, code: 'PLAYER_NOT_FOUND', message: 'Player not in room.' };
+    }
+    if (room.phase !== 'playing') {
+      return { ok: false, code: 'NOT_PLAYING', message: 'Match is not active.' };
+    }
+
+    const nowMs = this.now();
+    if (room.endsAtMs !== null && nowMs > room.endsAtMs + 400) {
+      this.finishMatchInternal(room, 'timeout', nowMs);
+      return {
+        ok: false,
+        code: 'MATCH_TIMEOUT',
+        message: 'Time expired — match auto-submitted.',
+        timedOutRoom: this.toPublicRoomState(room),
+      };
+    }
+
+    const normalizedCode = countryCode.toLowerCase();
+    if (!room.deckSet.has(normalizedCode) || player.guessedCodes.includes(normalizedCode)) {
+      return {
+        ok: true,
+        accepted: false,
+        score: player.score,
+        matchEnded: false,
+        room: this.toPublicRoomState(room),
+      };
+    }
+
+    const country = COUNTRY_BY_CODE[normalizedCode];
+    if (!country || !matchCountryAnswer(rawGuess, country, viaEnter)) {
+      return {
+        ok: true,
+        accepted: false,
+        score: player.score,
+        matchEnded: false,
+        room: this.toPublicRoomState(room),
+      };
+    }
+
+    player.guessedCodes.push(normalizedCode);
+    player.score = player.guessedCodes.length;
+    player.lastCorrectAtMs = nowMs;
+    room.lastActivityMs = nowMs;
+
+    if (player.score >= room.deck.length) {
+      player.finishedAll = true;
+      player.finishedAtMs = nowMs;
+    }
+
+    let allFinished = room.players.size > 0;
+    for (const p of room.players.values()) {
+      if (!p.finishedAll) {
+        allFinished = false;
+        break;
+      }
+    }
+
+    if (allFinished) {
+      this.finishMatchInternal(room, 'all_finished', nowMs);
+    }
+
+    return {
+      ok: true,
+      accepted: true,
+      score: player.score,
+      matchEnded: allFinished,
+      room: this.toPublicRoomState(room),
+    };
+  }
+
+  finishMatch(
+    rawCode: string,
+    reason: 'timeout' | 'all_finished',
+  ): PublicRoomState | null {
+    const code = normalizeRoomCode(rawCode);
+    const room = this.activeRooms.get(code);
+    if (!room || room.phase !== 'playing') return null;
+    this.finishMatchInternal(room, reason, this.now());
+    return this.toPublicRoomState(room);
+  }
+
+  returnToLobby(
+    rawCode: string,
+    requesterId: string,
+  ): { ok: true; room: PublicRoomState } | ManagerError {
+    const code = normalizeRoomCode(rawCode);
+    const room = this.activeRooms.get(code);
+    if (!room) {
+      return { ok: false, code: 'ROOM_NOT_FOUND', message: 'Lobby not found.' };
+    }
+    if (room.hostId !== requesterId) {
+      return {
+        ok: false,
+        code: 'HOST_ONLY',
+        message: 'Only the host can return the lobby for a rematch.',
+      };
+    }
+    if (room.phase !== 'finished') {
+      return {
+        ok: false,
+        code: 'MATCH_NOT_FINISHED',
+        message: 'Match must finish before returning to the lobby.',
+      };
+    }
+
+    const nowMs = this.now();
+    room.phase = 'lobby';
+    room.deck = [];
+    room.deckSet = new Set();
+    room.startedAtMs = null;
+    room.endsAtMs = null;
+    room.endReason = null;
+    room.leaderboard = [];
+    room.lastActivityMs = nowMs;
+
+    for (const [id, player] of room.players.entries()) {
+      if (!player.connected && id !== room.hostId) {
+        room.players.delete(id);
+        continue;
+      }
+      player.guessedCodes = [];
+      player.score = 0;
+      player.finishedAll = false;
+      player.finishedAtMs = null;
+      player.lastCorrectAtMs = null;
+    }
+
+    return { ok: true, room: this.toPublicRoomState(room) };
+  }
+
+  kickPlayer(
+    rawCode: string,
+    requesterId: string,
+    targetPlayerId: string,
+  ): { ok: true; kickedPlayerName: string; room: PublicRoomState } | ManagerError {
+    const code = normalizeRoomCode(rawCode);
+    const room = this.activeRooms.get(code);
+    if (!room) {
+      return { ok: false, code: 'ROOM_NOT_FOUND', message: 'Lobby not found.' };
+    }
+    if (room.hostId !== requesterId) {
+      return { ok: false, code: 'HOST_ONLY', message: 'Only the host can remove players.' };
+    }
+    if (room.phase !== 'lobby') {
+      return {
+        ok: false,
+        code: 'MATCH_IN_PROGRESS',
+        message: 'Players cannot be kicked during an active match.',
+      };
+    }
+    if (targetPlayerId === requesterId) {
+      return { ok: false, code: 'INVALID_TARGET', message: 'Host cannot kick themselves.' };
+    }
+
+    const target = room.players.get(targetPlayerId);
+    if (!target) {
+      return { ok: false, code: 'PLAYER_NOT_FOUND', message: 'Player not found.' };
+    }
+
+    room.players.delete(targetPlayerId);
+    room.lastActivityMs = this.now();
+    return {
+      ok: true,
+      kickedPlayerName: target.name,
+      room: this.toPublicRoomState(room),
+    };
+  }
+
+  private removePlayerInternal(
+    room: InternalRoom,
+    playerId: string,
+    nowMs: number,
+  ): { terminated: boolean; notice?: string; room: PublicRoomState | null } {
+    const removed = room.players.get(playerId);
+    if (!removed) {
+      return { terminated: false, room: this.toPublicRoomState(room) };
+    }
+
+    room.players.delete(playerId);
+    room.lastActivityMs = nowMs;
+
+    if (room.players.size === 0) {
+      this.activeRooms.delete(room.code);
+      return { terminated: true, room: null };
+    }
+
+    let notice: string | undefined;
+    if (room.hostId === playerId) {
+      const remaining = [...room.players.values()];
+      const connectedOrdered = remaining
+        .filter((p) => p.connected)
+        .sort((a, b) => a.joinedAtMs - b.joinedAtMs);
+      const fallbackOrdered = remaining.sort((a, b) => a.joinedAtMs - b.joinedAtMs);
+      const nextHost = connectedOrdered[0] ?? fallbackOrdered[0]!;
+      room.hostId = nextHost.id;
+      notice = `${nextHost.name} is now the host.`;
+    }
+
+    if (room.phase === 'playing') {
+      let allFinished = true;
+      for (const p of room.players.values()) {
+        if (!p.finishedAll) {
+          allFinished = false;
+          break;
+        }
+      }
+      if (allFinished) {
+        this.finishMatchInternal(room, 'all_finished', nowMs);
+      }
+    }
+
+    return { terminated: false, notice, room: this.toPublicRoomState(room) };
+  }
+
+  leaveRoom(
+    rawCode: string,
+    playerId: string,
+  ): { terminated: boolean; notice?: string; room: PublicRoomState | null } {
+    const code = normalizeRoomCode(rawCode);
+    const room = this.activeRooms.get(code);
+    if (!room) {
+      return { terminated: true, room: null };
+    }
+    return this.removePlayerInternal(room, playerId, this.now());
+  }
+
+  closeRoom(
+    rawCode: string,
+    requesterId: string,
+  ): { ok: true; affectedPlayerIds: string[]; code: string } | ManagerError {
+    const code = normalizeRoomCode(rawCode);
+    const room = this.activeRooms.get(code);
+    if (!room) {
+      return { ok: false, code: 'ROOM_NOT_FOUND', message: 'Lobby not found.' };
+    }
+    if (room.hostId !== requesterId) {
+      return { ok: false, code: 'HOST_ONLY', message: 'Only the host can close this lobby.' };
+    }
+
+    const affectedPlayerIds = [...room.players.keys()];
+    this.activeRooms.delete(code);
+    return { ok: true, affectedPlayerIds, code };
+  }
+
+  markDisconnected(rawCode: string, playerId: string): PublicRoomState | null {
+    const code = normalizeRoomCode(rawCode);
+    const room = this.activeRooms.get(code);
+    if (!room) return null;
+    const player = room.players.get(playerId);
+    if (!player) return null;
+
+    player.connected = false;
+    player.disconnectedAtMs = this.now();
+    return this.toPublicRoomState(room);
+  }
+
+  sweep(nowMs: number = this.now()): SweepResult {
+    const timedOutRooms: PublicRoomState[] = [];
+    const updatedRooms: Array<{ room: PublicRoomState; notice?: string }> = [];
+    const terminatedCodes: string[] = [];
+    const expiredRooms: Array<{ code: string; playerIds: string[] }> = [];
+
+    for (const [code, room] of [...this.activeRooms.entries()]) {
+      if (nowMs - room.lastActivityMs >= this.idleTtlMs) {
+        const playerIds = [...room.players.keys()];
+        this.activeRooms.delete(code);
+        terminatedCodes.push(code);
+        expiredRooms.push({ code, playerIds });
+        continue;
+      }
+
+      let roomChanged = false;
+      let timedOutThisTick = false;
+      let latestNotice: string | undefined;
+
+      if (room.phase === 'playing' && room.endsAtMs !== null && nowMs >= room.endsAtMs) {
+        this.finishMatchInternal(room, 'timeout', nowMs);
+        timedOutThisTick = true;
+      }
+
+      for (const [playerId, player] of [...room.players.entries()]) {
+        if (
+          !player.connected &&
+          player.disconnectedAtMs !== null &&
+          nowMs - player.disconnectedAtMs >= this.disconnectGraceMs
+        ) {
+          const outcome = this.removePlayerInternal(room, playerId, nowMs);
+          if (outcome.terminated) {
+            terminatedCodes.push(code);
+            timedOutThisTick = false;
+            roomChanged = false;
+            break;
+          }
+          roomChanged = true;
+          if (outcome.notice) {
+            latestNotice = outcome.notice;
+          }
+        }
+      }
+
+      if (timedOutThisTick && this.activeRooms.has(code)) {
+        timedOutRooms.push(this.toPublicRoomState(room));
+      } else if (roomChanged && this.activeRooms.has(code)) {
+        updatedRooms.push({
+          room: this.toPublicRoomState(room),
+          notice: latestNotice,
+        });
+      }
+    }
+
+    return { timedOutRooms, updatedRooms, terminatedCodes, expiredRooms };
+  }
+}

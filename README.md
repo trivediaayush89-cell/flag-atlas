@@ -16,6 +16,10 @@ Clean, ad-free web app for learning and quizzing all **197 sovereign country fla
 - **Quiz Mode**: All 197 flags against a countdown timer across four difficulties:
   - `Easy` (`25m`), `Medium` (`18m`, default), `Hard` (`12m`), `Speedrun` (`8m`).
 - **Practice Mode**: Untimed sessions for the whole **Globe (197)** or by continent (**Africa 54**, **Asia 49**, **Europe 45**, **North America 23**, **South America 12**, **Oceania 14**), plus **Practice Missed** after any run.
+- **Multiplayer Battles (No Sign-In)**:
+  - Host a lobby (`2`, `3–5`, `6–8`, `9–10` players) with a unique 4-letter alphabetical code and one-click shareable invite link (`/?join=CODE`).
+  - Host chooses any single, multiple, or all continents plus match timer; all hints are disabled and scores auto-submit when time expires.
+  - Guests join via shared link or 4-letter code with a moderated display name (no slurs or profanity).
 - **Guessed Flags Log**: Left-edge 6-dot notch aligned with the main flag smoothly slides open a rounded floating panel showing tiny flag thumbnails and country names as you guess them, sortable by Most Recent or A–Z.
 
 ## Setup & Commands
@@ -24,10 +28,10 @@ Clean, ad-free web app for learning and quizzing all **197 sovereign country fla
 
 ```bash
 npm install
-npm run dev
+npm run dev:full   # Starts Vite UI (5173) + WebSocket multiplayer server (8787)
 ```
 
-You can also run `npm run sync-flags` directly anytime.
+You can also run `npm run dev` (solo client) or `npm run server` (WebSocket server) independently, and `npm run sync-flags` anytime.
 
 ### Verification Commands
 
