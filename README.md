@@ -18,9 +18,11 @@ Clean, ad-free web app for learning and quizzing all **197 sovereign country fla
 - **Practice Mode**: Untimed sessions for the whole **Globe (197)** or by continent (**Africa 54**, **Asia 49**, **Europe 45**, **North America 23**, **South America 12**, **Oceania 14**), plus **Practice Missed** after any run.
 - **Multiplayer Battles (No Sign-In)**:
   - Host a lobby (`2`, `3–5`, `6–8`, `9–10` players) with a unique 4-letter alphabetical code and one-click shareable invite link (`/?join=CODE`).
-  - Host chooses any single, multiple, or all continents plus match timer; all hints are disabled and scores auto-submit when time expires.
+  - Host chooses any single, multiple, or all continents plus match timer; all hints are disabled and scores auto-submit when time expires (or finish early via **Finish** → **Confirm Finish?**).
   - Guests join via shared link or 4-letter code with a moderated display name (no slurs or profanity).
+  - Immediate disconnect cleanup, automatic host ownership transfer mid-match, automatic empty-lobby termination, and live visibility-aware toast announcements across lobby, match, and results screens.
 - **Guessed Flags Log**: Left-edge 6-dot notch aligned with the main flag smoothly slides open a rounded floating panel showing tiny flag thumbnails and country names as you guess them, sortable by Most Recent or A–Z.
+- **Themes & UI**: 5 curated Light palettes and 5 Dark palettes paired with a subtle architectural dot-grid backdrop, **Time's Up!** summary overlays, and slide-over Live Standings drawer in multiplayer.
 
 ## Setup & Commands
 
@@ -31,7 +33,7 @@ npm install
 npm run dev:full   # Starts Vite UI (5173) + WebSocket multiplayer server (8787)
 ```
 
-You can also run `npm run dev` (solo client) or `npm run server` (WebSocket server) independently, and `npm run sync-flags` anytime.
+You can also run `npm run dev` (solo client), `npm run server` (Node WebSocket server), `npm run worker:dev` (local Cloudflare Worker + Durable Objects on `8788`), and `npm run sync-flags` anytime.
 
 ### Verification Commands
 

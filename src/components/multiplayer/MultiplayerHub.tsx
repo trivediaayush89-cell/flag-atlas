@@ -56,22 +56,30 @@ export function MultiplayerHub({
   const canJoin = isConnected && nameCheck.ok && normalizedCode.length === 4;
   const canHost = isConnected && nameCheck.ok;
 
-  const handleHostSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
+  const submitHost = () => {
     setTouchedName(true);
     if (!nameCheck.ok || !isConnected) return;
     onCreateRoom({ playerName: nameCheck.name, sizePreset });
   };
 
-  const handleJoinSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
+  const submitJoin = () => {
     setTouchedName(true);
     if (!nameCheck.ok || normalizedCode.length !== 4 || !isConnected) return;
     onJoinRoom(normalizedCode, nameCheck.name);
   };
 
+  const handleHostSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    submitHost();
+  };
+
+  const handleJoinSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    submitJoin();
+  };
+
   return (
-    <div className="flex w-full flex-1 items-center justify-center px-3 py-5 sm:px-6">
+    <div className="atlas-scroll flex w-full flex-1 items-start justify-center overflow-y-auto px-3 py-4 sm:items-center sm:px-6 sm:py-6">
       <div className="w-full max-w-[480px] rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 shadow-sm sm:p-6">
         <div className="mb-4">
           <h1 className="text-xl font-bold tracking-tight text-[var(--text-primary)]">
@@ -174,6 +182,15 @@ export function MultiplayerHub({
             }}
             onBlur={() => {
               if (playerName.trim().length > 0) setTouchedName(true);
+            }}
+            onKeyDown={(e) => {
+              if (e.key !== 'Enter') return;
+              e.preventDefault();
+              if (tab === 'host') {
+                submitHost();
+              } else {
+                submitJoin();
+              }
             }}
             placeholder="Enter your name..."
             autoComplete="off"

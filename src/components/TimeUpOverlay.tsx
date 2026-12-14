@@ -106,7 +106,10 @@ export function TimeUpOverlay({
         <button
           ref={buttonRef}
           type="button"
-          onClick={onContinue}
+          onClick={() => {
+            if (!canDismissRef.current) return;
+            onContinue();
+          }}
           className="mt-4 inline-flex h-10 w-full items-center justify-center rounded-xl bg-[var(--accent)] px-4 text-xs font-semibold text-[var(--accent-contrast)] transition-colors hover:bg-[var(--accent-hover)]"
         >
           {mode === 'multiplayer' ? 'View Leaderboard' : 'View Results'}
